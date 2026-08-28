@@ -709,7 +709,12 @@ function longPress(el, ms, fn){
   function stop(){ if(timer){ clearTimeout(timer); timer = null; } }
   el.addEventListener('touchstart', start, {passive:true});
   el.addEventListener('touchmove', move, {passive:true});
-  el.addEventListener('touchend', function(e){ if(eat) e.preventDefault(); stop(); });
+  el.addEventListener('touchend', function(e){
+    // 터치에서는 여기서 click 이 막히므로 그 자리에서 플래그를 푼다.
+    // 안 풀면 다음번 짧은 탭의 click 까지 삼켜 버튼이 죽는다.
+    if(eat){ e.preventDefault(); eat = false; }
+    stop();
+  });
   el.addEventListener('touchcancel', stop);
   el.addEventListener('mousedown', start);
   el.addEventListener('mousemove', move);
@@ -723,38 +728,54 @@ function longPress(el, ms, fn){
 
 /* ── 즉석 무장은 2단계로만 ─────────────────
    ① 오른쪽 위 공학용(√) 아이콘 1초 롱프레스 → 대기 (화면 변화 없음, 진동만)
-   ② 3초 안에 숫자 영역을 한 번 탭 → 그 숫자를 심고 무장
-   3초가 지나면 조용히 풀린다. 관객이 계산기를 쓰다가
-   한 동작만으로 발동시킬 방법은 없다.                        */
-var pendingArm = false, pendingTimer = null;
+   ② 12초 안에 숫자 영역을 한 번 탭 → 그 숫자를 심고 무장
+   시간이 지나면 조용히 풀린다. 관객이 계산기를 쓰다가
+   한 동작만으로 발동시킬 방법은 없다.
+
+   탭은 click 과 touchend 양쪽에서 받는다. 폰에 따라 빈 영역의 click 이
+   안 올라오는 경우가 있어서, 둘 중 먼저 온 것을 쓰고 나머지는 무시한다.
+   그리고 어느 경로로 들어오든 반드시 진동을 울린다.
+   조용히 실패하면 무엇이 잘못됐는지 손으로 알 방법이 없다.        */
+var ARM_WINDOW = 12000;
+var pendingArm = false, pendingTimer = null, lastArmTap = 0;
 
 function armPending(){
   pendingArm = true;
   if(pendingTimer) clearTimeout(pendingTimer);
-  pendingTimer = setTimeout(function(){ pendingArm = false; pendingTimer = null; }, 3000);
+  pendingTimer = setTimeout(function(){ pendingArm = false; pendingTimer = null; }, ARM_WINDOW);
   buzz(1);
 }
 
-longPress(document.getElementById('btnSci'), 1000, armPending);
-
-document.getElementById('display').addEventListener('click', function(){
+function tryArm(){
   if(!pendingArm) return;
+  var now = Date.now();
+  if(now - lastArmTap < 500) return;      // touchend 뒤 따라오는 click 을 흘린다
+  lastArmTap = now;
+
   pendingArm = false;
   if(pendingTimer){ clearTimeout(pendingTimer); pendingTimer = null; }
 
   var shown = (mode === 'result') ? String(lastResult) : expr;
   var num = shown.replace(/,/g, '');
+
   if(num !== '' && num !== '0' && /^-?\d+(\.\d+)?$/.test(num)){
-    cfg.forceValue = num;
+    cfg.forceValue = num;                 // 화면의 숫자를 심고 무장
     cfg.armed = true;
     buzz(1);
-  }else{
-    if(cfg.forceValue === ''){ buzz(2); return; }   // 심을 값이 없다
-    cfg.armed = !cfg.armed;
+  }else if(cfg.forceValue !== ''){
+    cfg.armed = !cfg.armed;               // 화면이 비었으면 무장만 토글
     buzz(cfg.armed ? 1 : 2);
+  }else{
+    buzz(2);                              // 심을 값도 없다 — 두 번 울려 알린다
   }
   save();
-});
+}
+
+longPress(document.getElementById('btnSci'), 1000, armPending);
+
+var elDisplayTap = document.getElementById('display');
+elDisplayTap.addEventListener('click', tryArm);
+elDisplayTap.addEventListener('touchend', tryArm);
 
 // 기록 아이콘 길게 — 포스 설정
 longPress(document.getElementById('btnHistory'), 1000, function(){
