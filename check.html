@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>설치 진단</title>
+<!-- 이게 없으면 크롬이 설치 신호(beforeinstallprompt)를 주지 않는다.
+     진단 페이지에서 신호를 받으려면 본체와 같은 매니페스트를 걸어야 한다. -->
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  body{background:#0b0b0c;color:#e8eaec;font-family:-apple-system,'Roboto','Noto Sans KR',sans-serif;
+       margin:0;padding:20px 16px 40px;font-size:15px;line-height:1.6}
+  h1{font-size:19px;margin:0 0 4px}
+  .sub{color:#8b8f92;font-size:13px;margin-bottom:18px}
+  .it{display:flex;gap:10px;padding:12px 2px;border-bottom:1px solid #1c1c1e;align-items:flex-start}
+  .m{flex:none;width:22px;font-size:17px;text-align:center}
+  .k{font-weight:500}
+  .v{color:#8b8f92;font-size:13px;word-break:break-all}
+  .ok .m{color:#4da694} .no .m{color:#ee8377} .wait .m{color:#c9a227}
+  button{width:100%;border:0;border-radius:12px;padding:15px;font-size:16px;
+         background:#3f907f;color:#fff;margin-top:20px}
+  button[disabled]{background:#2f3032;color:#8b8f92}
+  .note{background:#141416;border:1px solid #2a2a2c;border-radius:12px;
+        padding:14px;margin-top:18px;font-size:13.5px;color:#b9bcbe}
+  a{color:#4da694}
+</style>
+</head>
+<body>
+<h1>계산기 설치 진단</h1>
+<div class="sub">이 화면을 그대로 캡처해서 보내주시면 됩니다.</div>
+<div id="big"></div>
+<button id="go" disabled>설치 (아직 준비 안 됨)</button>
+<div id="list"></div>
+<div class="note" id="note"></div>
+
+<script>
+var L = document.getElementById('list');
+function row(state, k, v){
+  var d = document.createElement('div');
+  d.className = 'it ' + state;
+  d.innerHTML = '<div class="m">' + (state==='ok'?'✔':state==='no'?'✘':'…') +
+    '</div><div><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+  L.appendChild(d);
+  return d;
+}
+
+// 1. 주소
+var https = location.protocol === 'https:';
+row(https?'ok':'no', https?'HTTPS 로 열림':'HTTPS 가 아님 — 설치 불가', location.origin);
+
+/* 2. 실행 모드
+   다른 앱 안에서 열린 인앱 브라우저(크롬 커스텀 탭)도 standalone 으로 잡힌다.
+   그런데 거기서는 설치가 아예 안 된다. 그래서 둘을 갈라야 한다.
+   커스텀 탭은 창을 자기가 열어준 것이 아니라서 window.opener 도 없고
+   히스토리가 1칸이며, 무엇보다 beforeinstallprompt 가 오지 않는다.
+   확실한 판별자가 없으므로 신호를 5초 기다린 뒤 결론을 낸다. */
+var standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+var big = document.getElementById('big');
+function setBig(kind){
+  var c = {ok:['#12241f','#23483f'], warn:['#241c12','#4a3a20'], no:['#2a1614','#4a2a26']}[kind];
+  big.style.cssText = 'border-radius:14px;padding:16px;margin:0 0 14px;font-size:16px;line-height:1.6;'
+    + 'background:' + c[0] + ';border:1px solid ' + c[1];
+}
+setBig(standalone ? 'warn' : 'warn');
+big.innerHTML = '<b style="color:#e0b050">확인 중입니다…</b><br>'
+  + '<span style="font-size:13.5px;color:#b9bcbe">5초만 기다려 주십시오.</span>';
+
+row(standalone?'wait':'wait',
+    standalone ? '전체화면 모드로 열림' : '브라우저 탭으로 열림',
+    standalone ? '설치된 앱일 수도, 다른 앱 안의 인앱 브라우저일 수도 있습니다' : '아직 설치 전입니다');
+
+// 3. 브라우저
+var ua = navigator.userAgent;
+var samsung = /SamsungBrowser/i.test(ua);
+var chrome = /Chrome/i.test(ua) && !samsung;
+row(chrome?'ok':'wait',
+    samsung ? '삼성 인터넷' : chrome ? '크롬' : '알 수 없는 브라우저',
+    samsung ? '삼성 인터넷은 설치 방식이 다릅니다. 크롬을 권합니다.' : ua.slice(0,90));
+
+// 4. 서비스워커
+var swRow = row('wait','서비스워커','확인 중...');
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').then(function(r){
+    return navigator.serviceWorker.ready;
+  }).then(function(r){
+    swRow.className = 'it ok';
+    swRow.innerHTML = '<div class="m">✔</div><div><div class="k">서비스워커 등록됨</div>' +
+      '<div class="v">scope ' + r.scope + '</div></div>';
+  }).catch(function(e){
+    swRow.className = 'it no';
+    swRow.innerHTML = '<div class="m">✘</div><div><div class="k">서비스워커 등록 실패</div>' +
+      '<div class="v">' + e.message + '</div></div>';
+  });
+}else{
+  swRow.className='it no';
+  swRow.innerHTML='<div class="m">✘</div><div><div class="k">서비스워커 미지원</div><div class="v">-</div></div>';
+}
+
+// 5. 매니페스트
+var mRow = row('wait','매니페스트','확인 중...');
+fetch('manifest.webmanifest').then(function(r){
+  if(!r.ok) throw new Error('HTTP ' + r.status);
+  return r.json();
+}).then(function(j){
+  var need = j.name && j.short_name && j.start_url && j.display === 'standalone';
+  var has192 = j.icons.some(function(i){return /192/.test(i.sizes);});
+  var has512 = j.icons.some(function(i){return /512/.test(i.sizes);});
+  var ok = need && has192 && has512;
+  mRow.className = 'it ' + (ok?'ok':'no');
+  mRow.innerHTML = '<div class="m">' + (ok?'✔':'✘') + '</div><div><div class="k">매니페스트 ' +
+    (ok?'정상':'요건 미달') + '</div><div class="v">' + j.display + ' / 아이콘 ' +
+    j.icons.length + '개 / 192:' + (has192?'있음':'없음') + ' 512:' + (has512?'있음':'없음') +
+    '</div></div>';
+}).catch(function(e){
+  mRow.className='it no';
+  mRow.innerHTML='<div class="m">✘</div><div><div class="k">매니페스트 읽기 실패</div><div class="v">'+e.message+'</div></div>';
+});
+
+// 6. 아이콘 실제 로드
+['icon-192.png','icon-512.png','icon-maskable-512.png'].forEach(function(src){
+  var r = row('wait', src, '확인 중...');
+  var im = new Image();
+  im.onload = function(){
+    r.className='it ok';
+    r.innerHTML='<div class="m">✔</div><div><div class="k">'+src+'</div><div class="v">'+im.width+'×'+im.height+'</div></div>';
+  };
+  im.onerror = function(){
+    r.className='it no';
+    r.innerHTML='<div class="m">✘</div><div><div class="k">'+src+' 못 읽음</div><div class="v">-</div></div>';
+  };
+  im.src = src;
+});
+
+// 7. 설치 가능 신호
+var deferred = null;
+var pRow = row('wait','설치 가능 신호(beforeinstallprompt)','기다리는 중... 최대 5초');
+var btn = document.getElementById('go');
+
+window.addEventListener('beforeinstallprompt', function(e){
+  e.preventDefault(); deferred = e;
+  pRow.className='it ok';
+  pRow.innerHTML='<div class="m">✔</div><div><div class="k">설치 가능 — 아래 버튼으로 바로 설치됩니다</div>' +
+    '<div class="v">크롬 메뉴를 찾지 않으셔도 됩니다</div></div>';
+  btn.disabled = false; btn.textContent = '설치';
+  setBig('ok');
+  big.innerHTML = '<b style="color:#4da694">지금 설치할 수 있습니다.</b><br>'
+    + '<span style="font-size:13.5px;color:#b9bcbe">바로 아래 초록 "설치" 버튼을 누르십시오.</span>';
+});
+
+setTimeout(function(){
+  if(deferred) return;
+
+  if(standalone){
+    /* 전체화면인데 설치 신호도 없다 → 둘 중 하나다.
+       ① 진짜 설치된 앱으로 열었다  ② 다른 앱 안의 인앱 브라우저다
+       인앱 브라우저면 위에 X 버튼과 주소가 붙은 회색 띠가 보인다. */
+    pRow.className='it wait';
+    pRow.innerHTML='<div class="m">…</div><div><div class="k">설치 신호 없음</div>' +
+      '<div class="v">설치된 앱이거나, 다른 앱 안에서 열렸거나 둘 중 하나입니다</div></div>';
+    setBig('warn');
+    big.innerHTML =
+      '<b style="color:#e0b050">화면 맨 위를 봐 주십시오.</b><br>'
+      + '<span style="font-size:13.5px;color:#b9bcbe">'
+      + '<b>X 버튼과 주소가 적힌 회색 띠가 있다면</b> — 이건 크롬 앱이 아니라 '
+      + '다른 앱(조슈아 웹앱 등) 안에서 열린 인앱 브라우저입니다. '
+      + '여기서는 설치가 되지 않습니다. 아래 버튼으로 크롬에서 다시 여십시오.<br><br>'
+      + '<b>아무것도 없이 계산기 화면만 있다면</b> — 이미 설치가 끝난 것입니다.'
+      + '</span>'
+      + '<button id="toChrome" style="width:100%;border:0;border-radius:12px;padding:14px;'
+      + 'font-size:15px;background:#3f907f;color:#fff;margin-top:14px">크롬 앱에서 다시 열기</button>'
+      + '<div style="font-size:12.5px;color:#8b8f92;margin-top:10px">눌러도 안 되면 크롬을 직접 켜고 주소를 치십시오<br>'
+      + '<span style="color:#b9bcbe">' + location.host + '</span></div>';
+    document.getElementById('toChrome').addEventListener('click', function(){
+      var u = location.href.replace(/^https:\/\//,'');
+      location.href = 'intent://' + u + '#Intent;scheme=https;package=com.android.chrome;end';
+    });
+    return;
+  }
+
+  pRow.className = 'it no';
+  pRow.innerHTML='<div class="m">✘</div><div><div class="k">설치 신호 없음</div>' +
+    '<div class="v">크롬 탭인데 신호가 오지 않았습니다. 아래 안내를 보십시오.</div></div>';
+  setBig('no');
+  big.innerHTML = '<b style="color:#ee8377">설치 신호가 오지 않았습니다.</b><br>'
+    + '<span style="font-size:13.5px;color:#b9bcbe">이미 설치돼 있을 가능성이 가장 큽니다. '
+    + '홈 화면을 확인해 보십시오. 아래 안내도 함께 보십시오.</span>';
+}, 5000);
+
+btn.addEventListener('click', function(){
+  if(!deferred) return;
+  deferred.prompt();
+  deferred.userChoice.then(function(c){
+    alert('선택: ' + c.outcome);
+  });
+});
+
+// 8. 이미 설치된 앱인지
+if(navigator.getInstalledRelatedApps){
+  navigator.getInstalledRelatedApps().then(function(apps){
+    row(apps.length?'ok':'wait','관련 설치 앱', apps.length ? JSON.stringify(apps) : '없음(또는 확인 불가)');
+  }).catch(function(){});
+}
+
+document.getElementById('note').innerHTML =
+  '<b>설치 신호가 안 올 때</b><br>' +
+  '1. <b>이미 설치되어 있으면 신호가 오지 않습니다.</b> 이게 제일 흔합니다. 홈 화면을 보십시오.<br>' +
+  '2. 삼성 인터넷은 이 버튼 방식을 지원하지 않습니다. 크롬으로 여십시오.<br>' +
+  '3. 크롬 최신 버전은 메뉴 문구가 <b>"홈 화면에 추가"</b> 하나로 합쳐졌습니다. ' +
+  '그걸 눌렀을 때 뜨는 창에 <b>"설치"</b> 라고 적혀 있으면 진짜 앱으로 깔리는 것이고, ' +
+  '<b>"바로가기"</b> 라고 적혀 있으면 크롬 표시가 붙는 쪽입니다.<br>' +
+  '4. 크롬을 완전히 껐다가(최근 앱에서 밀어내기) 다시 들어와 보십시오.<br>' +
+  '5. 시크릿 탭에서는 설치가 안 됩니다.';
+</script>
+</body>
+</html>
