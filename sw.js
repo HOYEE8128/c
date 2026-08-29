@@ -12,10 +12,14 @@ const FILES = [
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
+    /* addAll 이 실패하면 여기서 설치를 같이 실패시킨다.
+       예전처럼 실패를 삼키고 skipWaiting 하면, 아래 activate 가
+       옛 캐시를 지워버려서 새 캐시는 비었는데 옛것도 없는 상태가 된다.
+       그러면 비행기 모드에서 계산기가 아예 안 열린다.
+       설치를 실패시키면 옛 버전이 그대로 살아 있고, 다음에 다시 시도한다. */
     caches.open(VER)
       .then((c) => c.addAll(FILES))
       .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
   );
 });
 
