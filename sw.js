@@ -1,6 +1,6 @@
 /* 계산기 PWA — 오프라인 캐시
    버전을 올리면 새 파일로 갈아끼운다. */
-const VER = 'calc-v5';
+const VER = 'calc-v6';
 const FILES = [
   './',
   './index.html',
