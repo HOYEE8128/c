@@ -1,0 +1,402 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>다나아 병원 도수치료실</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css">
+<style>
+html,body{margin:0;background:#1b1b2a;height:100%;touch-action:none;-webkit-user-select:none;user-select:none;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#wrap{display:flex;flex-direction:column;align-items:center;height:100%}
+canvas{image-rendering:pixelated;width:min(100vw,480px);aspect-ratio:10/9;background:#000;margin-top:10px;border-radius:6px}
+#pad{width:min(100vw,480px);display:flex;justify-content:space-between;align-items:center;padding:22px 26px;box-sizing:border-box}
+.dpad{position:relative;width:156px;height:156px}
+.dpad div{position:absolute;width:52px;height:52px;background:#3a3a58;border-radius:8px}
+#u{left:52px;top:0}#d{left:52px;top:104px}#l{left:0;top:52px}#r{left:104px;top:52px}
+.dpad .c{left:52px;top:52px;background:#30304a;border-radius:0}
+.ab{display:flex;gap:18px;transform:rotate(-20deg)}
+.ab div{width:66px;height:66px;border-radius:50%;color:#fff;font:bold 24px Galmuri11,monospace;display:flex;align-items:center;justify-content:center}
+#a{background:#2f8f7a}#b{background:#5a5a8a;margin-top:34px}
+#help{color:#8a8aa0;font:13px Galmuri11,monospace;text-align:center;line-height:1.6}
+</style>
+</head>
+<body>
+<div id="wrap">
+<canvas id="cv" width="480" height="432"></canvas>
+<div id="pad">
+  <div class="dpad"><div id="u"></div><div id="l"></div><div class="c"></div><div id="r"></div><div id="d"></div></div>
+  <div class="ab"><div id="b">B</div><div id="a">A</div></div>
+</div>
+<div id="help">A 확인·말 걸기 / B 취소·내 상태<br>PC: 방향키, Z=A, X=B</div>
+</div>
+<script>
+'use strict';
+/* =====================================================================
+   질환표 — 대표님이 나중에 고치실 곳은 여기 한 군데입니다.
+   good = 잘 맞는 치료, bad = 해로운 치료, 나머지는 애매함(효과 적고 만족도 하락)
+   모든 질환에 good 을 둘 이상 둡니다(같은 치료 연속 사용 시 효과 반감 규칙 때문).
+   ===================================================================== */
+const TECH={
+  stm:{name:'연부조직 이완',kind:'도수'}, mfr:{name:'근막이완',kind:'도수'},
+  jm:{name:'관절가동술',kind:'도수'},     nm:{name:'신경가동술',kind:'도수'},
+  hvla:{name:'고속 교정',kind:'도수'},    ext:{name:'신전 운동',kind:'운동'},
+  scap:{name:'견갑 안정화',kind:'운동'},  str:{name:'스트레칭 지도',kind:'운동'},
+  rom:{name:'가동범위 운동',kind:'운동'}, stren:{name:'근력 운동',kind:'운동'},
+  gait:{name:'보행 훈련',kind:'운동'},    tape:{name:'테이핑',kind:'기타'},
+  eswt:{name:'체외충격파',kind:'기구'},   edema:{name:'부종 관리',kind:'기타'}
+};
+const KIND={'도수':{cost:8,pow:34},'운동':{cost:3,pow:30},'기구':{cost:5,pow:32},'기타':{cost:2,pow:28}};
+const COND=[
+ {name:'요추 추간판 탈출증',chart:'요통',age:[35,60],hist:['허리도 아픈데 다리가 찌릿찌릿 저려요.','오래 앉아 있으면 더 심해져요.'],test:'SLR 양성. 반복 신전 시 다리 저림이 허리 쪽으로 모인다(중심화).',good:['nm','ext'],bad:['hvla']},
+ {name:'급성 요통(허리 잠김)',chart:'요통',age:[28,50],hist:['아침에 세수하다가 허리가 뚝 하더니 안 펴져요.','다리는 안 저려요.'],test:'SLR 음성. 요추 분절 움직임 제한, 신경 증상 없음.',good:['hvla','jm'],bad:[]},
+ {name:'경부 근막통증',chart:'경부통',age:[25,45],hist:['컴퓨터를 하루 종일 해요.','목이랑 어깨가 돌덩이 같아요.'],test:'상부승모근 압통점, 누르면 머리 쪽으로 뻗친다.',good:['stm','mfr','str'],bad:[]},
+ {name:'어깨 충돌 증후군',chart:'견관절통',age:[35,60],hist:['팔을 올리다 중간쯤에서 콕 찔러요.','머리 감을 때가 제일 불편해요.'],test:'니어·호킨스 검사 양성. 통증 아크 60~120도.',good:['scap','jm'],bad:['hvla']},
+ {name:'유착성 관절낭염',chart:'견관절통',age:[45,65],hist:['어느 방향으로도 팔이 안 올라가요.','밤에 아파서 깨요.'],test:'능동·수동 가동범위 모두 제한, 외회전이 가장 심하다.',good:['jm','str'],bad:['hvla']},
+ {name:'석회성 건염',chart:'견관절통',age:[40,60],hist:['며칠 전부터 갑자기 어깨가 너무 아파요.','사진 찍었더니 하얀 게 보인대요.'],test:'영상에서 극상근 석회 확인.',good:['eswt','rom'],bad:['hvla']},
+ {name:'외측 상과염',chart:'주관절통',age:[35,55],hist:['컵만 들어도 팔꿈치 바깥이 아파요.','몇 달째 그래요.'],test:'코젠 검사 양성, 외측 상과 압통.',good:['eswt','stm','tape','stren'],bad:[]},
+ {name:'수근관 증후군',chart:'손목 저림',age:[40,60],hist:['밤에 손이 저려서 털면서 자요.','엄지랑 검지 쪽이 특히 그래요.'],test:'팔렌 검사 양성, 경도~중등도.',good:['nm','jm','eswt'],bad:[]},
+ {name:'족저근막염',chart:'족부통',age:[30,55],hist:['아침에 첫발 디딜 때 뒤꿈치가 찢어질 것 같아요.','좀 걸으면 나아요.'],test:'발뒤꿈치 안쪽 압통, 발가락 신전 시 통증.',good:['eswt','str','tape'],bad:[]},
+ {name:'TKR 수술 후',chart:'슬관절 수술 후 재활',age:[62,80],hist:['인공관절 하고 2주 됐어요.','무릎이 뜨끈하고 안 굽혀져요.'],test:'열감·부종, 굴곡 85도 제한.',good:['rom','edema','stren'],bad:['hvla']},
+ {name:'THR 수술 후',chart:'고관절 수술 후 재활',age:[62,80],hist:['고관절 수술하고 3주째예요.','의사 선생님이 다리 깊게 굽히지 말랬어요(후방 접근).'],test:'탈구 주의 자세 유지 중, 보행 시 체중 이동 불안.',good:['gait','stren'],bad:['hvla']},
+ {name:'원위 요골 골절',chart:'골절 후 재활(손목)',age:[50,75],hist:['넘어져서 손목이 부러졌는데 깁스 풀었어요.','손목이 나무토막 같아요.'],test:'골유합 확인됨, 손목 굴곡·신전 제한.',good:['rom','jm','stren'],bad:['hvla']},
+ {name:'발목 골절 수술 후',chart:'골절 후 재활(발목)',age:[25,60],hist:['발목 수술하고 이제 체중 실어도 된대요.','저녁만 되면 퉁퉁 부어요.'],test:'부종, 배측굴곡 제한, 부분 체중부하 단계.',good:['edema','rom','gait'],bad:['hvla']},
+ {name:'상완골 근위부 골절',chart:'골절 후 재활(어깨)',age:[55,80],hist:['넘어져서 어깨뼈에 금이 갔대요. 수술은 안 했어요.','팔을 못 들겠어요.'],test:'보존 치료 초기, 진자·수동 운동 단계.',good:['rom','stm'],bad:['hvla']}
+];
+/* ===================================================================== */
+
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');ctx.imageSmoothingEnabled=false;
+const S=3,FONT='"Galmuri11","Galmuri9",monospace';
+const rnd=a=>a[Math.floor(Math.random()*a.length)];
+const ri=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+function px(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(Math.round(x*S),Math.round(y*S),Math.round(w*S),Math.round(h*S));}
+function text(s,x,y,c='#202030',size=22){ctx.font=size+'px '+FONT;ctx.fillStyle=c;ctx.textBaseline='top';ctx.fillText(s,x*S,y*S);}
+
+// ---------- room ----------
+const ROOM=['WWWWWWWWWW','WKK.B..B.W','W...b..b.W','W........W','WC.......W','W........W','Wcc...B..W','W.....b..W','WWWWEWWWWW'];
+const MAP=ROOM.map(r=>r.split(''));
+const SOLID=new Set(['W','K','B','b','c','C','E']);
+const tile=(x,y)=>(x<0||y<0||x>9||y>8)?'W':MAP[y][x];
+const CHAIR={x:1,y:6};
+
+function drawTile(ch,sx,sy,tx,ty){
+  const floor=()=>{px(sx,sy,16,16,'#e9e2d0');px(sx,sy+15,16,1,'#d8cfb8');px(sx+15,sy,1,16,'#d8cfb8');};
+  switch(ch){
+  case '.':floor();break;
+  case 'W':px(sx,sy,16,16,'#cfd8e0');px(sx,sy+13,16,3,'#9aa8b4');
+    if(ty===0&&(tx===5||tx===6)){px(sx+1,sy+2,15-(tx===6?1:0),9,'#5a6a70');px(sx+2,sy+3,13-(tx===6?1:0),7,'#f8f8f2');px(sx+4,sy+5,8,1,'#7a8a90');px(sx+4,sy+7,6,1,'#7a8a90');}
+    if(ty===0&&tx===8){px(sx+4,sy+2,8,8,'#404050');px(sx+5,sy+3,6,6,'#fff');px(sx+8,sy+4,1,3,'#202030');px(sx+8,sy+6,2,1,'#202030');}
+    if(ty===0&&tx===2){px(sx+3,sy+3,10,7,'#7a5030');px(sx+4,sy+4,8,5,'#2f8f7a');}
+    break;
+  case 'K':floor();px(sx,sy+3,16,10,'#8a5a30');px(sx,sy+3,16,2,'#a87040');px(sx+1,sy+13,2,3,'#6a4020');px(sx+13,sy+13,2,3,'#6a4020');
+    if(tx===1){const n=Math.min(G?G.pending:0,5);for(let i=0;i<n;i++)px(sx+4,sy+1-i,8,2,i%2?'#f0f0e8':'#ffffff');}
+    if(tx===2){px(sx+4,sy+4,8,5,'#303040');px(sx+5,sy+5,6,3,'#7ac0e0');}
+    break;
+  case 'B':floor();px(sx+1,sy+2,14,14,'#ffffff');px(sx+1,sy+2,14,1,'#aab');px(sx+3,sy+4,10,5,'#e8eef8');break;
+  case 'b':floor();px(sx+1,sy,14,13,'#7ab0d8');px(sx+1,sy+12,14,1,'#5a90b8');px(sx+2,sy+13,2,3,'#888');px(sx+12,sy+13,2,3,'#888');break;
+  case 'c':floor();px(sx+3,sy+3,10,9,'#4a7ab8');px(sx+3,sy+3,10,3,'#5a8ac8');px(sx+4,sy+12,2,4,'#555');px(sx+10,sy+12,2,4,'#555');break;
+  case 'C':floor();px(sx+3,sy+1,10,14,'#404048');px(sx+4,sy+3,8,4,'#202028');px(sx+6,sy+9,4,3,'#ffffff');px(sx+5,sy+4,2,1,G&&!G.coffee?'#40e080':'#e04040');break;
+  case 'E':px(sx,sy,16,16,'#cfd8e0');px(sx+2,sy+1,12,15,'#7a5a3a');px(sx+3,sy+2,10,14,'#9a7048');px(sx+11,sy+9,1,2,'#ffd860');break;
+  }
+}
+
+// ---------- sprites ----------
+function spr(rows,pal,x,y,m=1,flip=false){for(let r=0;r<16;r++){const row=(rows[r]||'').padEnd(16,'.');for(let c=0;c<16;c++){const ch=row[flip?15-c:c];if(ch==='.')continue;px(x+c*m,y+r*m,m,m,pal[ch]||'#000');}}}
+const P_BASE=['................','.....kkkkkk.....','....kcccccck....','...kcccccccck...','...kcccccccck...'];
+const P_BODY=['....kssssssk....','...kkbbbbbbkk...','..ksbbbbbbbbsk..','..ksbbbbbbbbsk..','...kkppppppkk...','....kppkkppk....','....kkk..kkk....','................'];
+const PERSON={
+  down:P_BASE.concat(['...kcssssssck...','...kskssssksk...','...kssssssssk...'],P_BODY),
+  up:P_BASE.concat(['...kcccccccck...','...kcccccccck...','...kcccccccck...'],P_BODY),
+  left:['................','.....kkkkkk.....','....kcccccck....','...kcccccccck...','...kcccccccck...','...kcsssssssk...','...kskssssssk...','...kssssssssk...'].concat(P_BODY)
+};
+const ME_PAL={k:'#202030',c:'#2a2a30',s:'#f5c8a0',b:'#f4f6f8',p:'#2a3a6a'};
+const HAIR=['#2a2a30','#5a4030','#b8b8c0','#d8d8de','#3a2a20'],SHIRT=['#d86a6a','#6a9ad8','#e0b040','#7ab86a','#b07ad0','#e08a40'];
+function patPal(pt){return{k:'#202030',c:pt.hair,s:'#f2c49c',b:pt.shirt,p:'#4a4a5a'};}
+
+// ---------- state ----------
+const NAMES=['김순자','이말순','박영호','최민수','정혜진','윤서연','한지훈','오복례','서정우','임미경','장철수','조은비','신태호','권영숙','문경자','배성민','유정란','홍기철'];
+const SLOTS=['08:30','09:00','10:00','11:00','13:30','14:30','15:30','16:30'];
+let mode='title',frame=0,busy=0,fx=0,SS=null,G=null;
+const p={x:4,y:4,px:64,py:64,dir:'down',moving:false,dx:0,dy:0,step:0};
+const SAVE='danaa-dosu-demo';
+function newGame(){G={day:1,lv:1,xp:0,fame:0,hp:60,maxhp:60,pending:0,carry:0,coffee:false,slot:0,queue:[],log:{ok:0,fail:0,out:0,complaint:0},waiting:false};}
+const need=()=>G.lv*25;
+function save(){try{localStorage.setItem(SAVE,JSON.stringify(G));}catch(e){}}
+function load(){try{const g=JSON.parse(localStorage.getItem(SAVE));if(g&&g.day){G=g;return true;}}catch(e){}return false;}
+function place(x,y){p.x=x;p.y=y;p.px=x*16;p.py=y*16;p.moving=false;}
+function makePatient(){
+  const ci=Math.floor(Math.random()*COND.length),c=COND[ci];
+  const ev=Math.random()<0.45?rnd(['noRx','silbi','count','noshow','phone']):null;
+  const age=ri(c.age[0],c.age[1]);
+  return{ci,name:rnd(NAMES),age,hair:age>=60?rnd(HAIR.slice(2,4)):rnd([HAIR[0],HAIR[1],HAIR[4]]),shirt:rnd(SHIRT),pat:ri(55,80),mood:rnd(['느긋','예민','수다']),ev};
+}
+
+// ---------- ui / input ----------
+const ui={text:null,shown:0,menu:null,panel:null,prompt:null};
+let waiter=null;
+function say(t,panel=null){return new Promise(res=>{ui.text=t;ui.shown=0;ui.panel=panel;waiter={type:'text',res};});}
+function menu(items,box,opt={}){return new Promise(res=>{ui.menu={items,box,cols:opt.cols||1,cur:0,cancel:!!opt.cancel,rh:opt.rh||12,size:opt.size||22};waiter={type:'menu',res};});}
+const held={up:0,down:0,left:0,right:0};let lastDir=null;
+function press(k){
+  if(waiter&&waiter.type==='text'){if(k==='A'||k==='B'){if(ui.shown<ui.text.length){ui.shown=1e9;return;}const w=waiter;waiter=null;ui.text=null;ui.panel=null;w.res();}return;}
+  if(waiter&&waiter.type==='menu'){const m=ui.menu,n=m.items.length,c=m.cur%m.cols;
+    if(k==='left'&&c>0)m.cur--;else if(k==='right'&&c<m.cols-1&&m.cur+1<n)m.cur++;
+    else if(k==='up'&&m.cur-m.cols>=0)m.cur-=m.cols;else if(k==='down'&&m.cur+m.cols<n)m.cur+=m.cols;
+    else if(k==='A'){const w=waiter,v=m.cur;waiter=null;ui.menu=null;w.res(v);}
+    else if(k==='B'&&m.cancel){const w=waiter;waiter=null;ui.menu=null;w.res(-1);}
+    return;}
+  if(mode==='map'&&!busy&&!p.moving){if(k==='A')interact();else if(k==='B')statusPanel();}
+}
+const KEYS={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',w:'up',s:'down',a:'left',d:'right',z:'A',Z:'A',Enter:'A',' ':'A',x:'B',X:'B',Escape:'B',Backspace:'B'};
+addEventListener('keydown',e=>{const k=KEYS[e.key];if(!k)return;e.preventDefault();if(k in held){if(!held[k])lastDir=k;held[k]=1;}press(k);});
+addEventListener('keyup',e=>{const k=KEYS[e.key];if(k in held)held[k]=0;});
+for(const [id,k] of [['u','up'],['d','down'],['l','left'],['r','right'],['a','A'],['b','B']]){
+  const el=document.getElementById(id);
+  el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture&&el.setPointerCapture(e.pointerId);if(k in held){held[k]=1;lastDir=k;}press(k);el.style.filter='brightness(1.4)';});
+  const up=()=>{if(k in held)held[k]=0;el.style.filter='';};
+  el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);el.addEventListener('lostpointercapture',up);
+}
+document.addEventListener('contextmenu',e=>e.preventDefault());
+function curDir(){if(lastDir&&held[lastDir])return lastDir;for(const k of ['up','down','left','right'])if(held[k])return k;return null;}
+const DV={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+
+// ---------- map logic ----------
+const nowTime=()=>G.slot<SLOTS.length?SLOTS[G.slot]:'17:30';
+function statusPanel(){
+  const L=[`${G.day}일차  ${nowTime()}`,'',`레벨 ${G.lv}   경험치 ${G.xp}/${need()}`,`명성 ${G.fame}`,`체력 ${G.hp}/${G.maxhp}`,`밀린 기록지 ${G.pending}장`,'',`오늘 성공 ${G.log.ok}  실패 ${G.log.fail}`,`중도 퇴장 ${G.log.out}  컴플레인 ${G.log.complaint}`];
+  busy++;say('내 상태',L).then(()=>busy--);
+}
+async function interact(){
+  const [dx,dy]=DV[p.dir],tx=p.x+dx,ty=p.y+dy,t=tile(tx,ty);
+  busy++;
+  try{
+    if(t==='c'&&tx===CHAIR.x&&ty===CHAIR.y&&G.waiting)await treat(G.queue[G.slot]);
+    else if(t==='c')await say('대기 의자다. 비어 있다.');
+    else if(t==='K')await writeRecords();
+    else if(t==='C'){if(G.coffee)await say('오늘 커피는 이미 마셨다. 두 잔째는 손이 떨린다.');else{G.coffee=true;G.hp=Math.min(G.maxhp,G.hp+15);await say('믹스커피 한 잔. 체력이 15 올랐다.');save();}}
+    else if(t==='W'&&ty===0&&(tx===5||tx===6))await schedule();
+    else if(t==='W'&&ty===0&&tx===2)await say('다나아 병원 도수치료실. 액자 속 글씨: 환자는 다 나아서 나간다.');
+    else if(t==='E')await leave();
+    else if(t==='B'||t==='b')await say('깨끗하게 정리된 베드다. 시트를 방금 갈았다.');
+  }finally{busy--;}
+}
+async function schedule(){
+  const L=SLOTS.map((s,i)=>{const q=G.queue[i];const st=i<G.slot?(q.res||'완료'):i===G.slot?'지금':'';return `${s}  ${q.name} 님  ${COND[q.ci].chart}  ${st}`;});
+  L.splice(4,0,'12:30  점심시간');
+  await say('오늘 시간표',L);
+}
+async function writeRecords(){
+  if(!G.pending){await say('밀린 기록지가 없다. 책상이 깨끗하다. 드문 일이다.');return;}
+  const n=G.pending;G.pending=0;G.hp=Math.max(0,G.hp-n);
+  await say(`기록지 ${n}장을 다 썼다. 손목이 시큰하다. 체력 -${n}`);save();
+}
+async function leave(){
+  if(G.slot<SLOTS.length){await say('아직 진료 시간이다. 대기 환자가 있다.');return;}
+  if(G.pending){const n=G.pending;G.fame-=n*3;await say(`기록지 ${n}장을 안 쓰고 나왔다. 내일 아침 책상에 그대로 있을 것이다. 명성 -${n*3}`);G.carry=n;}
+  const L=[`${G.day}일차 결산`,'',`치료 성공 ${G.log.ok}명`,`효과 없음 ${G.log.fail}명`,`중도 퇴장 ${G.log.out}명`,`컴플레인 ${G.log.complaint}건`,'',`레벨 ${G.lv}  명성 ${G.fame}`];
+  await say('퇴근!',L);
+  G.day++;G.hp=G.maxhp;startDay();save();
+  await say(`${G.day}일차 아침이다. 08:30, 치료실 불을 켰다.`);
+  if(G.carry){G.pending+=G.carry;G.carry=0;await say(`어제 못 쓴 기록지가 책상 위에 그대로 있다.`);}
+  await say('첫 환자가 대기 의자에 앉아 있다.');
+}
+function startDay(){G.slot=0;G.coffee=false;G.queue=SLOTS.map(makePatient);if(G.queue[0].ev==='noshow')G.queue[0].ev=null;G.log={ok:0,fail:0,out:0,complaint:0};G.waiting=true;place(4,4);p.dir='left';}
+async function advance(){
+  G.slot++;
+  if(G.slot===4){G.hp=Math.min(G.maxhp,G.hp+30);await say('12:30 점심시간. 국밥 한 그릇 먹고 체력이 30 올랐다.');}
+  while(G.slot<SLOTS.length&&G.queue[G.slot].ev==='noshow'){
+    const q=G.queue[G.slot];q.res='노쇼';G.hp=Math.min(G.maxhp,G.hp+8);
+    await say(`${SLOTS[G.slot]} 예약 ${q.name} 님이 오지 않는다. 노쇼다. 잠깐 숨을 돌렸다. 체력 +8`);
+    G.slot++;
+    if(G.slot===4){G.hp=Math.min(G.maxhp,G.hp+30);await say('12:30 점심시간. 국밥 한 그릇 먹고 체력이 30 올랐다.');}
+  }
+  G.waiting=G.slot<SLOTS.length;
+  if(!G.waiting)await say('마지막 환자까지 끝났다. 기록지를 쓰고 아래 문으로 퇴근하자.');
+  else await say(`${SLOTS[G.slot]} 다음 환자가 대기 의자에 앉았다.`);
+  save();
+}
+function tickMove(){
+  if(p.moving){p.px+=p.dx*2;p.py+=p.dy*2;p.step++;if(p.step>=8){p.moving=false;p.x+=p.dx;p.y+=p.dy;p.px=p.x*16;p.py=p.y*16;}return;}
+  if(mode!=='map'||waiter||busy)return;
+  const d=curDir();if(!d)return;p.dir=d;const [dx,dy]=DV[d];
+  if(SOLID.has(tile(p.x+dx,p.y+dy)))return;
+  p.moving=true;p.dx=dx;p.dy=dy;p.step=0;
+}
+
+// ---------- treatment session ----------
+const LINES={
+  good:['오, 시원하네요!','거기예요, 거기!','훨씬 가벼워졌어요.','선생님 손이 약손이네요.'],
+  meh:['음... 잘 모르겠네요.','지난번 선생님은 다르게 하던데요.','그냥 그렇네요.','이거 하는 거 맞아요?','유튜브에서 본 거랑 다르네요.'],
+  bad:['아야! 선생님, 거기 아니에요!','더 아파졌어요!','이러다 큰일 나겠어요.'],
+  out:['됐어요. 다른 병원 가볼게요.','원무과가 어디예요? 할 말이 있어요.','오늘은 그만할게요.'],
+  chat:['근데 선생님, 이거 몇 번 받아야 나아요?','우리 며느리가 그러는데요...','옆 병원은 기계도 더 좋던데.']
+};
+async function treat(pt){
+  const c=COND[pt.ci];
+  SS={pt,c,pain:80,sat:pt.pat,dPain:80,dSat:pt.pat,turn:1,asked:false,tested:false,last:null,shake:0};
+  G.waiting=false;fx=20;await wait(350);mode='session';
+  await say(`${pt.name} 님(${pt.age}세)이 베드에 누웠다. 처방: ${c.chart}`);
+  let silbi=false;
+  if(pt.ev==='noRx'){
+    await say('어? 처방이 전산에 안 들어와 있다!');
+    const a=await menu(['간호팀에 전화한다','일단 치료한다'],{x:0,y:100,w:160,h:44},{rh:13});
+    if(a===0){SS.sat-=10;await say('전화해서 10분 기다린 끝에 처방이 들어왔다. 환자가 시계를 본다. 만족 -10');}
+    else{G.fame-=8;await say('처방 없이 치료를 시작했다. 나중에 팀장님께 한 소리 들을 것이다. 명성 -8');}
+  }else if(pt.ev==='silbi'){
+    await say('"선생님, 이거 실비 되죠?"');
+    const a=await menu(['원무과에 확인해 보시라 한다','네, 다 됩니다'],{x:0,y:100,w:160,h:44},{rh:13});
+    if(a===0)await say('"아... 그래요." 정확한 답이지만 환자 얼굴이 시원하지는 않다.');
+    else{SS.sat+=10;silbi=true;await say('"아유, 다행이다!" 환자가 활짝 웃는다. 만족 +10');}
+  }else if(pt.ev==='count'){
+    await say('회차를 보니 올해 16번째다. 연 15회를 넘었다!');
+    const a=await menu(['비급여 전환을 안내한다','모른 척 진행한다'],{x:0,y:100,w:160,h:44},{rh:13});
+    if(a===0){SS.sat-=10;await say('안내했다. "그런 건 미리 말해 줘야죠." 만족 -10');}
+    else{G.fame-=12;await say('그냥 진행했다. 다음 달 삭감 통보가 올 것이다. 명성 -12');}
+  }
+  let result=null;
+  while(!result){
+    ui.prompt=`치료 ${SS.turn}/3  어떻게 할까?`;
+    const a=await menu([SS.asked?'문진(완)':'문진',SS.tested?'검사(완)':'검사','치료','달래기'],{x:80,y:100,w:80,h:44},{cols:2,rh:17,size:20});
+    ui.prompt=null;
+    if(a===0){
+      if(SS.asked){await say('이미 물어봤다. 같은 걸 또 물으면 환자가 의심한다.');continue;}
+      SS.asked=true;for(const h of c.hist)await say(`"${h}"`);
+      if(pt.mood==='수다')await say(`"${rnd(LINES.chat)}"`);
+      continue;
+    }
+    if(a===1){
+      if(SS.tested){await say('검사는 이미 했다.');continue;}
+      SS.tested=true;await say(`검사 결과: ${c.test}`);continue;
+    }
+    if(a===2){
+      const keys=Object.keys(TECH);
+      const k=await menu(keys.map(x=>TECH[x].name),{x:0,y:58,w:160,h:86},{cols:2,rh:11,size:18,cancel:true});
+      if(k<0)continue;
+      await apply(keys[k]);
+    }else{
+      SS.sat+=15;SS.turn++;await say(rnd(['"금방 좋아지실 거예요." 손을 꼭 잡아 드렸다.','"많이 힘드셨죠." 한참 이야기를 들어 드렸다.','온찜질팩을 하나 더 올려 드렸다.'])+' 만족 +15');
+    }
+    if(SS.sat<=0)result='out';
+    else if(pt.ev==='phone'&&SS.turn===2&&!SS.phoned){
+      SS.phoned=true;await say('치료 중에 치료실 전화가 울린다!');
+      const a2=await menu(['받는다','안 받는다'],{x:0,y:100,w:160,h:44},{rh:13});
+      if(a2===0){SS.sat-=12;await say('원무과 전화였다. 5분 통화하는 동안 환자가 천장만 봤다. 만족 -12');}
+      else{G.fame-=3;await say('나중에 원무과에서 왜 전화를 안 받냐고 했다. 명성 -3');}
+      if(SS.sat<=0)result='out';
+    }
+    if(!result&&SS.turn>3)result=SS.pain<40?'ok':'fail';
+  }
+  await finish(result,silbi);
+}
+async function apply(k){
+  const t=TECH[k],c=SS.c,K=KIND[t.kind];
+  const cat=c.good.includes(k)?'good':c.bad.includes(k)?'bad':'meh';
+  let mult=1;
+  await say(`${t.name}!`);
+  if(G.hp<=0){mult*=0.5;await say('손에 힘이 안 들어간다... 효과가 반으로 줄었다.');}
+  if(k===SS.last&&cat==='good'){mult*=0.5;await say('같은 치료를 연달아 하니 효과가 덜하다.');}
+  G.hp=Math.max(0,G.hp-K.cost);SS.last=k;SS.turn++;
+  if(cat==='good'){SS.pain-=Math.round((K.pow+G.lv*2)*mult);SS.sat+=10;await say(`"${rnd(LINES.good)}" 통증이 내려갔다.`);}
+  else if(cat==='meh'){SS.pain-=Math.round(5*mult);SS.sat-=8;SS.shake=10;await say(`"${rnd(LINES.meh)}" 만족 -8`);}
+  else{SS.pain+=15;SS.sat-=25;SS.shake=16;await say(`"${rnd(LINES.bad)}" 통증 +15, 만족 -25`);}
+  SS.pain=clamp(SS.pain,0,100);SS.sat=Math.min(100,SS.sat);
+}
+async function finish(r,silbi){
+  const pt=SS.pt,c=SS.c;
+  if(r==='out'){
+    await say(`"${rnd(LINES.out)}"`);await say('환자가 수건을 내려놓고 치료실을 나가 버렸다!');
+    G.fame-=10;G.log.out++;G.log.complaint++;pt.res='퇴장';await say('원무과에 컴플레인이 접수됐다. 명성 -10');
+  }else if(r==='ok'){
+    let gx=10+Math.floor(Math.max(0,SS.sat)/10),gf=5+(SS.sat>=80?3:0);
+    G.xp+=gx;G.fame+=gf;G.hp=Math.min(G.maxhp,G.hp+5);G.log.ok++;pt.res='성공';
+    await say(`"${rnd(['다음에도 선생님한테 받을게요.','이제 좀 살 것 같아요.','선생님 최고예요!'])}"`);
+    await say(`치료 성공! 경험치 +${gx}, 명성 +${gf}, 보람으로 체력 +5`);
+    while(G.xp>=need()){G.xp-=need();G.lv++;G.maxhp+=10;G.hp=Math.min(G.maxhp,G.hp+10);await say(`레벨 업! 이제 Lv${G.lv}. 최대 체력이 10 늘었다.`);}
+  }else{
+    G.xp+=3;G.fame-=3;G.log.fail++;pt.res='효과없음';
+    await say('"별로 나아진 건 모르겠네요." 환자가 고개를 갸웃하며 돌아갔다. 명성 -3, 경험치 +3');
+  }
+  await say(`이 환자는 ${c.name}. 잘 맞는 치료: ${c.good.map(x=>TECH[x].name).join(', ')}`+(c.bad.length?`. 피할 것: ${c.bad.map(x=>TECH[x].name).join(', ')}`:''));
+  if(silbi){G.fame-=10;G.log.complaint++;await say('오후에 원무과에서 연락이 왔다. 실비가 안 된다며 환자가 항의했다고 한다. 명성 -10');}
+  if(r!=='out')G.pending++;
+  mode='map';SS=null;
+  await advance();
+}
+
+// ---------- render ----------
+function box(x,y,w,h){px(x,y,w,h,'#202030');px(x+1,y+1,w-2,h-2,'#fafaf0');px(x+2,y+2,w-4,h-4,'#202030');px(x+3,y+3,w-6,h-6,'#fafaf0');}
+function wrap(s,maxPx,size){ctx.font=size+'px '+FONT;const out=[];for(const para of s.split('\n')){let line='';for(const ch of para){if(ctx.measureText(line+ch).width>maxPx&&line){out.push(line);line=ch.trim()?ch:'';}else line+=ch;}out.push(line);}return out;}
+function cursor(x,y){px(x,y+1,1,7,'#202030');px(x+1,y+2,1,5,'#202030');px(x+2,y+3,1,3,'#202030');px(x+3,y+4,1,1,'#202030');}
+function renderText(){
+  if(ui.panel){box(4,4,152,136);text(ui.text,12,10,'#202030',22);ui.panel.forEach((l,i)=>text(l,12,24+i*10,'#303040',17));if(Math.floor(frame/20)%2)px(146,130,4,3,'#202030');return;}
+  box(0,100,160,44);
+  wrap(ui.text.slice(0,Math.floor(ui.shown)),426,21).slice(0,3).forEach((l,i)=>text(l,9,106+i*11,'#202030',21));
+  if(ui.shown>=ui.text.length&&Math.floor(frame/20)%2){px(150,136,5,1,'#202030');px(151,137,3,1,'#202030');px(152,138,1,1,'#202030');}
+}
+function renderMenu(){
+  const m=ui.menu,{x,y,w,h}=m.box;
+  if(ui.prompt){box(0,100,160,44);wrap(ui.prompt,220,20).forEach((l,i)=>text(l,8,107+i*11,'#202030',20));}
+  box(x,y,w,h);const cw=(w-14)/m.cols;
+  m.items.forEach((it,i)=>{const c=i%m.cols,r=Math.floor(i/m.cols),ix=x+12+c*cw,iy=y+6+r*m.rh;if(i===m.cur)cursor(ix-7,iy);text(it,ix,iy,'#202030',m.size);});
+  if(mode==='session'&&SS&&m.items.length===Object.keys(TECH).length){const t=TECH[Object.keys(TECH)[m.cur]],K=KIND[t.kind];px(0,46,160,12,'#202030');text(`${t.kind}  체력 -${K.cost}`,6,48,'#ffe36a',18);}
+}
+function bar(x,y,w,v,max,col){px(x,y,w+2,4,'#202030');px(x+1,y+1,w,2,'#f0f0f0');px(x+1,y+1,w*clamp(v/max,0,1),2,col);}
+function hud(){px(0,0,160,12,'rgba(20,20,40,0.85)');text(`${G.day}일차 ${nowTime()}`,3,2,'#ffffff',16);text(`Lv${G.lv} 명성${G.fame}`,64,2,'#ffe36a',16);bar(120,4,36,G.hp,G.maxhp,G.hp>G.maxhp*0.3?'#40c060':'#e04040');}
+function renderMap(){
+  for(let y=0;y<9;y++)for(let x=0;x<10;x++)drawTile(MAP[y][x],x*16,y*16,x,y);
+  if(G.waiting){const q=G.queue[G.slot];spr(PERSON.down,patPal(q),CHAIR.x*16,CHAIR.y*16-5);if(Math.floor(frame/20)%2){px(CHAIR.x*16+6,CHAIR.y*16-14,4,7,'#e04040');px(CHAIR.x*16+7,CHAIR.y*16-13,2,4,'#fff');px(CHAIR.x*16+7,CHAIR.y*16-8,2,1,'#fff');}}
+  const dir=p.dir==='right'?'left':p.dir,bob=p.moving&&p.step<4?-1:0;
+  spr(PERSON[dir],ME_PAL,p.px,p.py-3+bob,1,p.dir==='right');
+  hud();
+}
+function renderSession(){
+  const s=SS;px(0,0,160,100,'#dde6ec');px(0,0,160,6,'#c4d0d8');for(let i=0;i<8;i++)px(i*20+2,6,16,40,i%2?'#a8d0e0':'#b8dcea');px(0,46,160,54,'#e9e2d0');
+  px(98,44,58,14,'#ffffff');px(98,44,58,2,'#aab');px(98,58,58,4,'#7ab0d8');
+  const sh=s.shake>0&&s.shake%4<2?3:0;
+  spr(PERSON.down,patPal(s.pt),106+sh,2,3);
+  spr(PERSON.up,ME_PAL,8,48,3);
+  box(2,2,92,40);text(`${s.pt.name} ${s.pt.age}세`,8,6,'#202030',18);text(`처방: ${s.c.chart}`,8,14,'#505060',15);
+  text('통증',8,23,'#202030',15);bar(26,25,62,s.dPain,100,'#e05040');
+  text('만족',8,31,'#202030',15);bar(26,33,62,Math.max(0,s.dSat),100,s.dSat>30?'#40b0e0':'#e0a030');
+  box(76,64,84,34);text(`나  Lv${G.lv}`,82,68,'#202030',18);text(`치료 ${Math.min(s.turn,3)}/3`,124,68,'#2f8f7a',16);
+  text('체력',82,79,'#202030',15);bar(100,81,52,G.hp,G.maxhp,G.hp>G.maxhp*0.3?'#40c060':'#e04040');text(`${G.hp}/${G.maxhp}`,100,86,'#404050',15);
+}
+function renderTitle(){
+  px(0,0,160,144,'#2f8f7a');px(0,96,160,48,'#e9e2d0');
+  px(30,30,100,52,'#f4f6f8');px(30,30,100,10,'#c84050');for(let i=0;i<4;i++)px(40+i*22,48,14,12,'#8ec6f0');px(72,64,16,18,'#7a5a3a');
+  px(76,32,8,6,'#fff');px(79,33,2,4,'#c84050');px(78,34,4,2,'#c84050');
+  ctx.textAlign='center';text('다나아 병원',80,6,'#ffffff',36);text('도수치료실 데모',80,22,'#e0fff4',18);ctx.textAlign='left';
+  spr(PERSON.down,ME_PAL,72,82,1);
+}
+function render(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  if(mode==='map')renderMap();else if(mode==='session'&&SS)renderSession();else renderTitle();
+  if(fx>0&&Math.floor(fx/4)%2)px(0,0,160,144,'#ffffff');
+  if(ui.menu)renderMenu();
+  if(ui.text)renderText();
+}
+function tick(){
+  frame++;if(ui.text)ui.shown+=1;if(fx>0)fx--;
+  if(SS){SS.dPain+=clamp(SS.pain-SS.dPain,-2,2);SS.dSat+=clamp(SS.sat-SS.dSat,-2,2);if(SS.shake>0)SS.shake--;}
+  tickMove();
+}
+let last=performance.now(),acc=0;
+function loop(now){acc+=Math.min(100,now-last);last=now;while(acc>=1000/60){tick();acc-=1000/60;}render();requestAnimationFrame(loop);}
+requestAnimationFrame(loop);
+
+async function main(){
+  try{await Promise.race([document.fonts.load('22px Galmuri11'),wait(2000)]);}catch(e){}
+  const has=load();mode='title';
+  const c=await menu(has?['이어하기','새로 시작']:['새로 시작'],{x:48,y:100,w:64,h:has?34:22},{rh:12});
+  if(has&&c===0){mode='map';place(4,4);await say(`${G.day}일차, 다시 치료실이다.`);return;}
+  newGame();startDay();mode='map';save();
+  await say('다나아 병원 도수치료실에 출근했다. 08:30, 개소 완료.');
+  await say('대기 의자의 환자에게 말을 걸면 치료가 시작된다. 문진과 검사는 치료 횟수를 쓰지 않는다.');
+  await say('치료는 3번. 통증을 40 아래로 내리면 성공. 맞지 않는 치료를 하면 환자가 불만을 품고 나갈 수도 있다.');
+  await say('책상은 기록지, 커피머신은 하루 한 번 체력 회복, 벽 시간표로 오늘 환자를 볼 수 있다. B는 내 상태.');
+}
+main();
+</script>
+</body>
+</html>
