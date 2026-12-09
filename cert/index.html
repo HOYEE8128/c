@@ -31,6 +31,8 @@
     padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
   }
   .bar b{font-weight:600;color:#fff}
+  body:not(.edit) .bar{background:#14141a}
+  body:not(.edit) .bar b::after{content:" (지금은 잠겨 있습니다)";font-weight:400;opacity:.65}
   .bar .hint{opacity:.72;flex:1 1 200px;min-width:160px}
   .bar button{
     font-family:var(--sans);font-size:13px;font-weight:500;
@@ -160,10 +162,20 @@
   .seal .star{color:var(--ink);position:absolute;right:-.2cqw;bottom:.3cqw;width:1.5cqw;height:1.5cqw;opacity:.16;pointer-events:none}
   .logo{width:7.8cqw;height:2.8cqw;margin:0 0 2.6cqw}
 
-  /* 고치는 중인 칸을 눈에 보이게 - 인쇄에서는 사라진다 */
+  /* 고칠 수 있는 칸은 늘 보이게 표시한다. 인쇄에서는 전부 사라진다 */
   [contenteditable]{outline:0}
-  body.edit [contenteditable]:hover{background:rgba(176,141,63,.09);border-radius:.3cqw}
-  body.edit [contenteditable]:focus{background:rgba(176,141,63,.16);border-radius:.3cqw}
+  body.edit [contenteditable]{
+    box-shadow:inset 0 -.12cqw 0 rgba(176,141,63,.42);
+    border-radius:.25cqw;transition:background .12s;
+  }
+  body.edit [contenteditable]:hover{background:rgba(176,141,63,.10)}
+  body.edit [contenteditable]:focus{background:rgba(176,141,63,.17)}
+  body.edit .slot{border-style:dashed}
+  /* 잠근 상태 - 표시가 모두 사라지고 그림 올리기도 막힌다 */
+  body:not(.edit) .slot{pointer-events:none}
+  @media print{
+    [contenteditable]{box-shadow:none !important;background:none !important}
+  }
 
   /* ===== 인쇄 ===== */
   @page{size:297mm 210mm;margin:0}
@@ -184,9 +196,9 @@
 <body class="edit">
 
 <div class="bar">
-  <b>글자를 눌러 바로 고치십니다.</b>
+  <b>밑줄 그어진 곳은 눌러서 바로 고칩니다.</b>
   <span class="hint">빈 네모(직인·로고)를 누르면 그림을 올립니다. 다 고치면 인쇄로 PDF 저장.</span>
-  <button id="btnEdit">고치기 끄기</button>
+  <button id="btnEdit">잠그기</button>
   <button id="btnTheme">B판(흑백+금)</button>
   <button id="btnReset">처음으로</button>
   <button class="go" id="btnPrint">인쇄 / PDF</button>
@@ -289,12 +301,12 @@ pick.addEventListener('change', function(){
   r.readAsDataURL(f);
 });
 
-// 고치기 켜기·끄기
+// 잠그기 / 잠금 풀기
 var btnEdit = document.getElementById('btnEdit');
 btnEdit.addEventListener('click', function(){
   var on = document.body.classList.toggle('edit');
   document.querySelectorAll('[contenteditable]').forEach(function(e){ e.setAttribute('contenteditable', on ? 'true':'false'); });
-  btnEdit.textContent = on ? '고치기 끄기' : '고치기 켜기';
+  btnEdit.textContent = on ? '잠그기' : '잠금 풀기';
 });
 
 // A판 아이보리 / B판 흑백+금 전환 - Ballon d'Or 고증판과 비교용
@@ -311,7 +323,7 @@ document.getElementById('btnReset').addEventListener('click', function(){
   document.getElementById('page').innerHTML = FIRST;
   var on = document.body.classList.contains('edit');
   document.querySelectorAll('[contenteditable]').forEach(function(e){ e.setAttribute('contenteditable', on ? 'true':'false'); });
-  btnEdit.textContent = on ? '고치기 끄기' : '고치기 켜기';
+  btnEdit.textContent = on ? '잠그기' : '잠금 풀기';
 });
 
 // 인쇄
