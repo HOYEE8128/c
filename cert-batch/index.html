@@ -506,22 +506,29 @@ function splitByNo(text){
   });
   return out;
 }
+/* 초록이 아직 안 온 빈 자리인가 — ( to be added ) 같은 자리 표시 */
+function isPlaceholder(s){
+  var k=String(s||'').toLowerCase().replace(/[^a-z]/g,'');
+  return !k || k==='tobeadded' || k==='tobeadd' || k==='tba';
+}
 /* 워드/텍스트 한 덩이에서 논문 여러 편을 뽑는다 */
 function fromManyAbstracts(text, fileName){
   var parts=splitByNo(text);
   if(!parts) {
+    fromManyAbstracts.skipped=[];
     var one=fromAbstract(text, fileName);
     return one? [one] : [];
   }
   var out=[], skip=[];
   parts.forEach(function(p){
     var r=fromAbstract(p.body, fileName);
-    if(!r) return;
+    if(!r){ skip.push(p.no); return; }
     r.no=p.no;                              // 번호는 쪼갤 때 본 것을 쓴다
     var tt=String(r.title||'').trim(), aa=String(r.authors||'').trim();
-    if(!aa || /^(s*tos*bes*addeds*)$/i.test(tt) || !tt){ skip.push(p.no); return; }  // 초록이 아직 안 온 빈 자리
+    if(!aa || !tt || isPlaceholder(tt)){ skip.push(p.no); return; }
     out.push(r);
   });
+  fromManyAbstracts.skipped=skip;
   return out;
 }
 function fromCsv(text){
@@ -573,7 +580,7 @@ function readFiles(fileList){
   });
   $('msg').textContent = arr.length+'개 파일을 읽는 중입니다.';
   Promise.all(jobs).then(function(got){
-    var items=[], bad=[];
+    var items=[], bad=[], empty=[];
     got.filter(Boolean).forEach(function(g){
       var n=g.name.toLowerCase();
       if(g.err){ bad.push(g.name+' ('+g.err+')'); return; }
@@ -582,7 +589,7 @@ function readFiles(fileList){
         else if(/\.(csv|tsv)$/.test(n)){ fromCsv(g.text).forEach(function(x){items.push(x)}); }
         else if(/\.(doc|hwp|hwpx|pdf)$/.test(n)){ bad.push(g.name+' (이 형식은 못 읽습니다. 워드는 .docx 로 저장해 주십시오)'); }
         else { var many=fromManyAbstracts(g.text, g.name); if(many.length) many.forEach(function(x){items.push(x)}); else bad.push(g.name);
-              (fromManyAbstracts.skipped||[]).forEach(function(no){ bad.push(no+' 번은 초록이 비어 건너뛰었습니다'); }); }
+              (fromManyAbstracts.skipped||[]).forEach(function(no){ empty.push(no); }); }
       }catch(e){ bad.push(g.name+' ('+e.message+')'); }
     });
     if(!items.length){
@@ -600,6 +607,7 @@ function readFiles(fileList){
     $('msg').textContent = arr.length+'개 파일에서 '+items.length+'편을 읽어 상장을 만들었습니다.'+
       (sus.length? ' 이름이 수상한 장이 '+sus.length+'개 있습니다 — '+sus.join(', ')+'. 그 장에 딱지를 붙였으니 눌러 고쳐 주십시오.':'')+
       (p? ' 그중 '+p+'장은 Poster 로 뒀습니다.':'')+
+      (empty.length? ' '+empty.join(', ')+' 번은 초록이 비어 건너뛰었습니다.':'')+
       (bad.length? ' 못 읽은 파일 '+bad.length+'개: '+bad.slice(0,3).join(', ')+(bad.length>3?' 외':''):'');
   });
 }
