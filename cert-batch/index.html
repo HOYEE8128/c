@@ -97,7 +97,9 @@
   .rule{height:0;border-top:.13cqw solid var(--gold);margin:2.3cqw 0 2.5cqw;width:34%;position:relative}
   .rule svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
     width:1.15cqw;height:1.15cqw;background:var(--paper);padding:0 .4cqw;color:var(--gold)}
-  .row{display:grid;grid-template-columns:7.6cqw 1fr;gap:0 1.5cqw;margin-bottom:2.9cqw}
+  /* 🔴 1fr 이면 nowrap 인 이름 줄에 맞춰 칸이 늘어나 종이 밖으로 민다.
+     minmax(0,1fr) 로 칸을 묶어야 넘침이 측정되고 fit() 이 글자를 줄인다 */
+  .row{display:grid;grid-template-columns:7.6cqw minmax(0,1fr);gap:0 1.5cqw;margin-bottom:2.9cqw}
   .lbl{font-family:var(--sans);font-size:.74cqw;font-weight:500;letter-spacing:.21em;
     text-transform:uppercase;color:#8a8a8a;padding-top:.55cqw;line-height:1.5}
   .names{font-family:var(--sans);font-size:2.46cqw;font-weight:500;line-height:1.42;
@@ -355,20 +357,32 @@ async function docxText(buf){
 // 학위와 직함 어휘. 조각이 이 말들로만 이뤄졌으면 사람 이름이 아니다
 var DEGREES=('PT OT MD RN MS MSC PHD BS BSC BA MA MPH DPT PA ATC CPO KPT MSPT SCD EDD DC RPT '+
   'CEO CTO COO DEGREE CANDIDATE ASSOCIATE STUDENT PROF PROFESSOR DR ST MASTER BACHELOR DOCTOR '+
-  'MPT OTR SLP NP PA-C RD PHD. CANDIDATE').split(/\s+/);
+  'MPT OTR SLP NP PA-C RD PHD. CANDIDATE PHDC PHDCANDIDATE MSCANDIDATE').split(/\s+/);
+// 이번 한 편에서 「학위 같아 보여서」 지운 조각. 사람 이름일 수도 있어 딱지를 붙인다
+var DROPPED=[];
 function stripTag(line){
   // 줄 앞 [가운데] [바탕글/가운데] [List Paragraph] [p1] 같은 조판 태그를 뗀다
   return line.replace(/^\s*\[[^\]]{1,30}\]\s*/,'').trim();
 }
+/* 점·공백으로 끊어 쓴 학위 사슬(PhD. P.T)인가.
+   🔴 이 규칙은 사람 이름을 먹을 수 있다(Ed D. Ma -> EDD+MA).
+   그래서 이걸로 지운 조각은 DROPPED 에 적어 수상 딱지를 띄운다. */
+function isChainDegree(x){
+  var k=String(x).replace(/[^A-Za-z]/g,'').toUpperCase();
+  return k.length>=4 && k.length<=10 &&
+    /^(PHD|DPT|MPH|MSC|BSC|MSPT|RPT|KPT|ATC|CPO|SCD|EDD|OTR|SLP|MPT|PT|OT|MD|MS|BS|MA|BA|RN|DC|NP)+$/.test(k);
+}
 function isDegree(x){
+  // 🔴 학위는 전부 로마자다. 한글·한자·가나가 섞인 조각은 사람 이름이다.
+  //    이걸 안 걸면 "홍길동" 이 통째로 지워진다.
+  //    (ǂ † ‡ 같은 교신저자 기호는 여기 안 든다. 그건 학위 뒤에 붙는 표시다)
+  if(/[ᄀ-ᇿ぀-ヿ㄰-㆏㐀-䶿一-鿿가-힯]/.test(String(x))) return false;
   var k=String(x).replace(/[^A-Za-z]/g,'').toUpperCase();   // 알파벳만 남긴 통짜
   if(!k) return true;                                        // 기호·숫자만 남은 조각
   if(DEGREES.indexOf(k)>=0) return true;
-  // 점·공백으로 끊어 쓴 학위 사슬(PhD. P.T)을 통짜로 잡는다. 긴 토막 먼저
-  if(k.length<=10 && /^(PHD|DPT|MPH|MSC|BSC|MSPT|RPT|KPT|ATC|CPO|SCD|EDD|OTR|SLP|MPT|PT|OT|MD|MS|BS|MA|BA|RN|DC|NP)+$/.test(k)) return true;
-  // 붙여 쓴 학위(PhD.P.T, Ph.D(c))만 잡는다. 공백 있는 조각은 사람 이름일 수 있어 건드리지 않는다
-  if(!/\s/.test(String(x).trim()) && k.length<=6 &&
-     /^(PHD|MS|BS|MA|BA|MD|PT|OT|DPT|MPH|MSC|BSC)[A-Z]{0,3}$/.test(k)) return true;
+  // 🔴 예전엔 PHD/MA 로 시작하면 뒤 세 글자까지 학위로 봤다. 그게 MARK 를 MA+RK 로 읽어 사람을 지웠다.
+  //    사슬 규칙만 남기고, 그 규칙에 걸린 것은 지우되 딱지를 붙인다.
+  if(isChainDegree(x)) return true;
   var words=String(x).replace(/[^A-Za-z]/g,' ').split(/\s+/).filter(Boolean);
   if(!words.length) return true;
   return words.every(function(w){ return DEGREES.indexOf(w.toUpperCase())>=0; });
@@ -381,7 +395,14 @@ function cleanAuthors(line){
     .replace(/\^/g,'')
     .split(/[,;]/)                          // 쉼표와 세미콜론 둘 다 구분자로 쓴다
     .map(function(x){ return x.replace(/[.\s*]+$/,'').trim(); })
-    .filter(function(x){ return x && !isDegree(x); })
+    .filter(function(x){
+      if(!x) return false;
+      if(!isDegree(x)) return true;
+      // 확실한 학위 어휘가 아니라 사슬 규칙으로만 걸렸으면 사람 이름일 수 있다
+      var k=String(x).replace(/[^A-Za-z]/g,'').toUpperCase();
+      if(DEGREES.indexOf(k)<0 && isChainDegree(x)) DROPPED.push(x);
+      return false;
+    })
     .join(', ')
     .replace(/\s{2,}/g,' ')
     .trim();
@@ -394,6 +415,7 @@ function looksLikeAuthors(line){
   return parts.filter(isDegree).length>0;
 }
 function fromAbstract(text, fileName){
+  DROPPED=[];                                            // 한 편마다 새로 센다
   var raw=String(text).replace(/\r/g,'').split('\n');
   var start=0;
   for(var i=0;i<raw.length;i++){ if(/^=+\s*본문\s*=+/.test(raw[i].trim())){ start=i+1; break; } }
@@ -439,7 +461,6 @@ function fromAbstract(text, fileName){
   // 소속은 한 줄 200자를 넘지 않는다. 넘으면 본문이 흘러든 것이다
   var affs=numAff.concat(seq.slice(after).filter(function(t){ return ORGWORDS.test(t) && t.length>12; }))
                  .filter(function(t){ return t.length<=200; });
-  var rest=seq;
   title=title.replace(/^\s*(title|제목)\s*[:：]\s*/i,'')   // 앞에 붙은 Title: 를 뗀다
              .replace(/[~\s]+$/,'')                        // 끝에 남은 물결표를 뗀다
              .replace(/\s{2,}/g,' ').trim();
@@ -452,8 +473,10 @@ function fromAbstract(text, fileName){
   var pre=(typeof FORCE_PREFIX!=='undefined' && FORCE_PREFIX) ? FORCE_PREFIX
           : (/포스터|poster/i.test(String(fileName))?'P':'O');
   if(fm) no=pre+'-'+('0'+parseInt(fm[1],10)).slice(-2);
+  var dropped=DROPPED.slice();
   return { no:no, title:title, authors:authors, affil:affs.slice(0,6).join('  ·  '),
-           suspect: hasLoneName(authors) };
+           dropped:dropped,
+           suspect: hasLoneName(authors) || dropped.length>0 };
 }
 /* 성이나 이름 한 쪽만 떨어져 나온 조각이 있으면 수상하다고 본다 */
 function hasLoneName(a){
@@ -461,27 +484,8 @@ function hasLoneName(a){
   if(parts.length<2) return false;
   return parts.some(function(x){ return x.length>0 && x.indexOf(' ')<0 && x.indexOf('-')<0; });
 }
-/* csv / tsv — 셀 안의 줄바꿈까지 따옴표 규칙대로 읽는다 */
-function csvRows(text, sep){
-  var rows=[], cur=[], cell='', q=false;
-  var s=String(text).replace(/\r\n/g,'\n').replace(/\r/g,'\n');
-  for(var i=0;i<s.length;i++){
-    var c=s[i];
-    if(q){
-      if(c==='"'){ if(s[i+1]==='"'){ cell+='"'; i++; } else q=false; }
-      else cell+=c;
-      continue;
-    }
-    if(c==='"'){ q=true; continue; }
-    if(c===sep){ cur.push(cell); cell=''; continue; }
-    if(c==='\n'){ cur.push(cell); rows.push(cur); cur=[]; cell=''; continue; }
-    cell+=c;
-  }
-  if(cell!=='' || cur.length){ cur.push(cell); rows.push(cur); }
-  return rows.filter(function(r){ return r.some(function(x){ return String(x).trim(); }); })
-             .map(function(r){ return r.map(function(x){ return String(x).trim(); }); });
-}
-/* 한 파일에 여러 편이 들어 있을 때(자료집 합본 워드 등) 번호를 기준으로 쪼갠다 */
+/* 한 파일에 여러 편이 들어 있을 때(자료집 합본 워드 등) 번호를 기준으로 쪼갠다.
+   같은 번호가 여러 번 나오면(목록표 + 본문) 후보를 다 만들어 견줘 본다. */
 function splitByNo(text){
   var lines=String(text).replace(/\r/g,'').split('\n');
   var marks=[];
@@ -490,45 +494,64 @@ function splitByNo(text){
     if(/^[OP]\s*-\s*\d{1,2}$/i.test(t)) marks.push({i:i, no:t.replace(/\s/g,'').toUpperCase()});
   });
   if(marks.length<2) return null;          // 한 편짜리 파일은 쪼개지 않는다
-  // 같은 번호가 목록표와 본문 양쪽에 나온다. 뒤엣것(본문)을 쓴다
-  var last={};
-  marks.forEach(function(m,k){ last[m.no]=k; });
-  var out=[];
-  Object.keys(last).forEach(function(no){
-    var k=last[no];
-    var from=marks[k].i+1;
+  var byNo={}, order=[];
+  marks.forEach(function(m,k){
+    var from=m.i+1;
     var to=(k+1<marks.length)? marks[k+1].i : lines.length;
-    out.push({ no:no, body:lines.slice(from, Math.min(to, from+60)).join('\n') });
+    var body=lines.slice(from, Math.min(to, from+60)).join('\n');
+    if(!byNo[m.no]){ byNo[m.no]=[]; order.push(m.no); }
+    byNo[m.no].push(body);
   });
-  out.sort(function(a,b){
-    var pa=a.no[0]===b.no[0] ? 0 : (a.no[0]==='O'?-1:1);
-    return pa || (parseInt(a.no.slice(2),10)-parseInt(b.no.slice(2),10));
+  order.sort(function(a,b){
+    var pa=a[0]===b[0] ? 0 : (a[0]==='O'?-1:1);
+    return pa || (parseInt(a.slice(2),10)-parseInt(b.slice(2),10));
   });
-  return out;
+  return order.map(function(no){ return { no:no, bodies:byNo[no] }; });
 }
-/* 초록이 아직 안 온 빈 자리인가 — ( to be added ) 같은 자리 표시 */
+/* 초록이 아직 안 온 빈 자리인가 — ( to be added ) 같은 자리 표시.
+   🔴 한글·일본어 제목은 영문자가 없다. 글자가 하나라도 있으면 빈 자리가 아니다. */
 function isPlaceholder(s){
-  var k=String(s||'').toLowerCase().replace(/[^a-z]/g,'');
-  return !k || k==='tobeadded' || k==='tobeadd' || k==='tba';
+  var t=String(s||'').trim();
+  if(!t) return true;
+  if(!/[A-Za-zÀ-ɏͰ-ϿЀ-ӿ぀-ヿ㐀-鿿가-힯]/.test(t)) return true; // 기호·숫자뿐
+  var k=t.toLowerCase().replace(/[^a-z]/g,'');
+  return k==='tobeadded' || k==='tobeadd' || k==='tba';
 }
+function normTitle(s){ return String(s||'').toLowerCase().replace(/[^a-z0-9가-힣]/g,''); }
 /* 워드/텍스트 한 덩이에서 논문 여러 편을 뽑는다 */
 function fromManyAbstracts(text, fileName){
   var parts=splitByNo(text);
-  if(!parts) {
-    fromManyAbstracts.skipped=[];
+  if(!parts){
+    fromManyAbstracts.skipped=[]; fromManyAbstracts.clashed=[];
     var one=fromAbstract(text, fileName);
     return one? [one] : [];
   }
-  var out=[], skip=[];
+  var out=[], skip=[], clash=[];
   parts.forEach(function(p){
-    var r=fromAbstract(p.body, fileName);
-    if(!r){ skip.push(p.no); return; }
-    r.no=p.no;                              // 번호는 쪼갤 때 본 것을 쓴다
-    var tt=String(r.title||'').trim(), aa=String(r.authors||'').trim();
-    if(!aa || !tt || isPlaceholder(tt)){ skip.push(p.no); return; }
-    out.push(r);
+    // 번호마다 후보를 전부 만들어 쓸 만한 것만 남긴다
+    var cands=[];
+    p.bodies.forEach(function(b){
+      var r=fromAbstract(b, fileName);
+      if(!r) return;
+      var tt=String(r.title||'').trim(), aa=String(r.authors||'').trim();
+      if(!aa || !tt || isPlaceholder(tt)) return;
+      cands.push(r);
+    });
+    if(!cands.length){ skip.push(p.no); return; }
+    // 🔴 같은 번호인데 제목이 서로 다르면 어느 쪽이 수상자인지 도구가 못 정한다.
+    //    뒤엣것(자료집은 본문 쪽)을 쓰되 딱지를 붙여 사람이 보게 한다.
+    var titles={}; cands.forEach(function(c){ titles[normTitle(c.title)]=1; });
+    var pick=cands[cands.length-1];
+    if(Object.keys(titles).length>1){
+      pick.suspect=true;
+      pick.clash=cands.map(function(c){ return c.title; });
+      clash.push(p.no);
+    }
+    pick.no=p.no;                            // 번호는 쪼갤 때 본 것을 쓴다
+    out.push(pick);
   });
   fromManyAbstracts.skipped=skip;
+  fromManyAbstracts.clashed=clash;
   return out;
 }
 function fromCsv(text){
@@ -580,7 +603,7 @@ function readFiles(fileList){
   });
   $('msg').textContent = arr.length+'개 파일을 읽는 중입니다.';
   Promise.all(jobs).then(function(got){
-    var items=[], bad=[], empty=[];
+    var items=[], bad=[], empty=[], clash=[];
     got.filter(Boolean).forEach(function(g){
       var n=g.name.toLowerCase();
       if(g.err){ bad.push(g.name+' ('+g.err+')'); return; }
@@ -589,7 +612,8 @@ function readFiles(fileList){
         else if(/\.(csv|tsv)$/.test(n)){ fromCsv(g.text).forEach(function(x){items.push(x)}); }
         else if(/\.(doc|hwp|hwpx|pdf)$/.test(n)){ bad.push(g.name+' (이 형식은 못 읽습니다. 워드는 .docx 로 저장해 주십시오)'); }
         else { var many=fromManyAbstracts(g.text, g.name); if(many.length) many.forEach(function(x){items.push(x)}); else bad.push(g.name);
-              (fromManyAbstracts.skipped||[]).forEach(function(no){ empty.push(no); }); }
+              (fromManyAbstracts.skipped||[]).forEach(function(no){ empty.push(no); });
+              (fromManyAbstracts.clashed||[]).forEach(function(no){ clash.push(no); }); }
       }catch(e){ bad.push(g.name+' ('+e.message+')'); }
     });
     if(!items.length){
@@ -608,6 +632,7 @@ function readFiles(fileList){
       (sus.length? ' 이름이 수상한 장이 '+sus.length+'개 있습니다 — '+sus.join(', ')+'. 그 장에 딱지를 붙였으니 눌러 고쳐 주십시오.':'')+
       (p? ' 그중 '+p+'장은 Poster 로 뒀습니다.':'')+
       (empty.length? ' '+empty.join(', ')+' 번은 초록이 비어 건너뛰었습니다.':'')+
+      (clash.length? ' '+clash.join(', ')+" 번은 같은 번호가 서로 다른 제목으로 두 번 나옵니다. 뒤엣것으로 뒀으니 반드시 확인해 주십시오.":'')+
       (bad.length? ' 못 읽은 파일 '+bad.length+'개: '+bad.slice(0,3).join(', ')+(bad.length>3?' 외':''):'');
   });
 }
@@ -682,8 +707,15 @@ function fit(holder){
     var el=page.querySelector(sel); if(!el) return;
     var size=startCqw;
     el.style.fontSize=size+'cqw';
+    // 칸 밖으로 새는지는 제 폭이 아니라 제가 든 칸과 견줘 본다
+    var box=el.parentElement||el;
+    function over(){
+      if(el.scrollWidth > el.clientWidth+1) return true;
+      var a=el.getBoundingClientRect(), b=box.getBoundingClientRect();
+      return a.right > b.right+0.5 || a.width > b.width+0.5;
+    }
     var guard=0;
-    while(el.scrollWidth > el.clientWidth+1 && size>minCqw && guard++<40){
+    while(over() && size>minCqw && guard++<60){
       size=Math.round((size-0.06)*100)/100; el.style.fontSize=size+'cqw';
     }
   }
