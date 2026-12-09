@@ -190,11 +190,18 @@ var shared={logo:null, seal:null};   // 한 번 올린 그림은 모든 장에 �
 function esc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
 /* ---------- 들어온 글을 논문 목록으로 바꾼다 ---------- */
+var SKIPPED=[];
 function parse(raw){
+  SKIPPED=[];
   var t=(raw||'').trim();
-  if(!t) return [];
+  if(!t) throw new Error('넣으신 칸이 비어 있습니다.');
   if(t.charAt(0)==='{' || t.charAt(0)==='['){
-    try{ return fromJson(JSON.parse(t)); }catch(e){ /* JSON 이 아니면 아래 줄 방식으로 */ }
+    var j;
+    try{ j=JSON.parse(t); }
+    catch(e){ throw new Error('JSON 으로 시작하는데 읽다가 막혔습니다. 복사가 중간에서 끊겼는지 보십시오. (' + e.message + ')'); }
+    var got=fromJson(j);
+    if(!got.length) throw new Error('JSON 은 읽혔는데 논문이 한 편도 없습니다. groups 안에 abstracts 가 있는지 보십시오.');
+    return got;
   }
   var out=[];
   t.split(/\n\s*\n/).forEach(function(block){
@@ -203,8 +210,11 @@ function parse(raw){
     var no='';
     if(/^[OPop][\s-]?\d{1,3}$/.test(ls[0]) || /^[A-Z]{1,3}-\d{1,3}$/.test(ls[0])){ no=ls.shift(); }
     if(!ls.length) return;
-    out.push({ no:no, title:ls[0]||'', authors:ls[1]||'', affil:ls[2]||'' });
+    var it={ no:no, title:ls[0]||'', authors:ls[1]||'', affil:ls[2]||'' };
+    if(!it.title && !it.authors) return;        // 제목도 저자도 없으면 버린다
+    out.push(it);
   });
+  if(!out.length) throw new Error('읽을 논문이 없습니다. 한 편을 네 줄로, 여러 편은 빈 줄로 나눠 주십시오.');
   return out;
 }
 function fromJson(j){
@@ -216,7 +226,9 @@ function fromJson(j){
     (g.abstracts||[]).forEach(function(a){
       var names=(a.authors||[]).map(function(x){ return typeof x==='string'?x:(x.name||''); }).filter(Boolean);
       var affs=(a.affiliations||[]).map(function(s){ return String(s).replace(/^\s*\d+\)\s*/,''); });
-      out.push({ no:a.no||'', title:a.title||'', authors:names.join(', '), affil:affs.join('  ·  ') });
+      var it={ no:a.no||'', title:a.title||'', authors:names.join(', '), affil:affs.join('  ·  ') };
+      if(!it.title && !it.authors){ SKIPPED.push(it.no||'번호없음'); return; }   // 초록이 아직 안 들어온 빈 자리
+      out.push(it);
     });
   });
   return out;
@@ -242,6 +254,7 @@ function paperHtml(title){
 
 /* ---------- 상장 한 장을 그린다 ---------- */
 function sheet(item, shared_){
+  var ED = document.body.classList.contains('edit') ? 'true' : 'false';
   var awardRaw=$('award').value.trim();
   // 번호가 P 로 시작하면 구연을 포스터로 바꾼다. 반대도 같다
   if(/^P/i.test(item.no||'') && /oral/i.test(awardRaw)) awardRaw=awardRaw.replace(/oral/ig,'Poster');
@@ -259,30 +272,30 @@ function sheet(item, shared_){
   '<div class="tools"><button data-act="up">위로</button><button data-act="down">아래로</button><button data-act="del">이 장 지우기</button></div>'+
   '<div class="page">'+
     '<div class="wm">KSIM</div>'+
-    '<div class="corner l" contenteditable="true">'+cornerL+'</div>'+
-    '<div class="corner r" contenteditable="true">International Academic Conference</div>'+
+    '<div class="corner l" contenteditable="'+ED+'">'+cornerL+'</div>'+
+    '<div class="corner r" contenteditable="'+ED+'">International Academic Conference</div>'+
     '<div class="grid">'+
       '<div class="side">'+
         '<div class="slot logo" data-slot="logo"><span class="plus">LOGO</span></div>'+
-        '<div class="award" contenteditable="true">'+awardHtml+'</div>'+
+        '<div class="award" contenteditable="'+ED+'">'+awardHtml+'</div>'+
         '<div class="badge"><div class="ring"></div><svg viewBox="0 0 24 24">'+STAR+'</svg></div>'+
-        '<div class="date" contenteditable="true">'+date+'</div>'+
+        '<div class="date" contenteditable="'+ED+'">'+date+'</div>'+
         '<div style="flex:1"></div>'+
       '</div>'+
       '<div class="body">'+
-        '<h1 class="title" contenteditable="true">'+esc($('title').value)+'</h1>'+
+        '<h1 class="title" contenteditable="'+ED+'">'+esc($('title').value)+'</h1>'+
         '<div class="rule"><svg viewBox="0 0 24 24">'+STAR+'</svg></div>'+
         '<div class="row"><div class="lbl">Presented to</div><div>'+
-          '<div class="names" contenteditable="true">'+nameLines(item.authors).map(esc).join('<br>')+'</div>'+
-          '<div class="affil" contenteditable="true">'+esc(item.affil)+'</div>'+
+          '<div class="names" contenteditable="'+ED+'">'+nameLines(item.authors).map(esc).join('<br>')+'</div>'+
+          '<div class="affil" contenteditable="'+ED+'">'+esc(item.affil)+'</div>'+
         '</div></div>'+
         '<div class="row"><div class="lbl">For the paper</div>'+
-          '<div class="paper" contenteditable="true">'+paperHtml(item.title)+'</div></div>'+
+          '<div class="paper" contenteditable="'+ED+'">'+paperHtml(item.title)+'</div></div>'+
         '<div class="row"><div class="lbl">Citation</div>'+
-          '<div class="citation" contenteditable="true">'+esc($('cite').value)+'</div></div>'+
+          '<div class="citation" contenteditable="'+ED+'">'+esc($('cite').value)+'</div></div>'+
         '<div class="foot"><hr class="footline"><div class="footrow">'+
-          '<div class="fdate" contenteditable="true">'+date+'</div>'+
-          '<div class="sign"><div class="who" contenteditable="true">'+whoHtml+'</div>'+
+          '<div class="fdate" contenteditable="'+ED+'">'+date+'</div>'+
+          '<div class="sign"><div class="who" contenteditable="'+ED+'">'+whoHtml+'</div>'+
             '<div class="slot seal" data-slot="seal"><span class="plus">SEAL</span>'+
             '<svg class="star" viewBox="0 0 24 24">'+STAR+'</svg></div>'+
           '</div>'+
@@ -329,8 +342,15 @@ function refresh(){
   $('empty').style.display = n? 'none':'block';
 }
 function build(append){
-  var list=parse($('src').value);
-  if(!list.length){ $('msg').textContent='읽을 논문이 없습니다. 형식을 확인해 주십시오.'; return; }
+  var list;
+  try{ list=parse($('src').value); }
+  catch(e){ $('msg').textContent='만들지 않았습니다 — '+e.message; return; }   // 읽기 실패면 기존 장을 건드리지 않는다
+  var had=document.querySelectorAll('.holder').length;
+  if(!append && had){
+    if(!confirm('이미 만들어 둔 '+had+'장을 지우고 새로 만듭니다. 손으로 고친 내용도 같이 사라집니다. 계속할까요?')){
+      $('msg').textContent='그대로 두었습니다. 뒤에 더 붙이시려면 이어서 더 넣기를 쓰십시오.'; return;
+    }
+  }
   if(!append) document.querySelectorAll('.holder').forEach(function(h){h.remove()});
   list.forEach(function(it){
     var h=sheet(it, shared);
@@ -341,6 +361,7 @@ function build(append){
   var p=list.filter(function(x){return /^P/i.test(x.no||'')}).length;
   $('msg').textContent = list.length+'편을 읽어 상장 '+list.length+'장을 만들었습니다.'+
     (p? ' 그중 '+p+'장은 번호가 P 로 시작해 Poster 로 바꿨습니다.':'')+
+    (SKIPPED.length? ' ' + SKIPPED.join(', ') + ' 는 제목도 저자도 없어 건너뛰었습니다.':'')+
     (append?'':' 이어서 더 넣으시려면 이어서 더 넣기를 쓰십시오.');
 }
 $('make').addEventListener('click', function(){ build(false); });
