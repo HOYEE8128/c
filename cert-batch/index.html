@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KSIM 상장 여러 장 만들기</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F7F4EC; --ink:#1B2A4A; --gold:#B08D3F;
+    --serif:"Playfair Display",Georgia,serif;
+    --sans:"Inter","Helvetica Neue",Arial,sans-serif;
+    --ui:"Malgun Gothic","맑은 고딕",system-ui,sans-serif;
+  }
+  body.theme-b{ --paper:#FFFFFF; --ink:#111111; --gold:#A8842F; }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:#3b3b40;font-family:var(--ui)}
+
+  /* ===== 조작부 (인쇄에서 사라짐) ===== */
+  .panel{background:#1f1f24;color:#e8e4d8;padding:14px 16px 16px}
+  .panel h1{font-size:15px;margin:0 0 4px;color:#fff}
+  .panel p.lead{font-size:12.5px;line-height:1.6;margin:0 0 12px;opacity:.72}
+  .wrap{max-width:1180px;margin:0 auto}
+  .cols{display:flex;gap:14px;flex-wrap:wrap}
+  .col-l{flex:1 1 440px;min-width:300px}
+  .col-r{flex:1 1 300px;min-width:260px}
+  label{display:block;font-size:11.5px;opacity:.78;margin:0 0 4px}
+  textarea,input[type=text]{
+    width:100%;background:#2c2c34;color:#e8e4d8;border:1px solid #45454f;border-radius:7px;
+    padding:9px 10px;font-family:var(--ui);font-size:12.5px;line-height:1.55;
+  }
+  textarea{min-height:190px;resize:vertical;white-space:pre;overflow-wrap:normal;overflow-x:auto}
+  input[type=text]{margin-bottom:9px}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px;align-items:center}
+  button{
+    font-family:var(--ui);font-size:13px;font-weight:500;padding:8px 14px;border-radius:7px;
+    border:1px solid #4a4a54;background:#2c2c34;color:#e8e4d8;cursor:pointer;
+  }
+  button:active{background:#3a3a44}
+  button.go{background:#B08D3F;border-color:#B08D3F;color:#1a1a1a;font-weight:600}
+  button.warn{border-color:#6a3a3a;color:#e8b4b4}
+  .count{font-size:12.5px;opacity:.75;margin-left:4px}
+  .help{font-size:11.5px;line-height:1.75;opacity:.62;margin:8px 0 0;white-space:pre-line}
+  .msg{font-size:12.5px;margin-top:9px;min-height:17px;color:#e8c98a}
+
+  /* ===== 종이 ===== */
+  .sheets{padding:16px 10px 70px}
+  .holder{position:relative;max-width:297mm;margin:0 auto 18px}
+  .holder .tools{
+    position:absolute;right:0;top:-13px;display:flex;gap:6px;z-index:5;
+  }
+  .holder .tools button{padding:3px 9px;font-size:11.5px;border-radius:6px}
+  .page{
+    width:100%;aspect-ratio:297/210;container-type:inline-size;
+    background:var(--paper);color:var(--ink);position:relative;overflow:hidden;
+    box-shadow:0 10px 36px rgba(0,0,0,.45);
+  }
+  .wm{position:absolute;left:50%;top:50%;transform:translate(-50%,-52%);
+    font-family:var(--serif);font-weight:700;font-size:38cqw;letter-spacing:-.01em;line-height:1;
+    color:var(--ink);opacity:.022;white-space:nowrap;pointer-events:none;user-select:none}
+  .corner{position:absolute;top:4.6cqw;font-family:var(--sans);font-size:.78cqw;font-weight:500;
+    letter-spacing:.30em;text-transform:uppercase;color:var(--ink);opacity:.62}
+  .corner.l{left:4.4cqw} .corner.r{right:4.4cqw;text-align:right}
+  .grid{position:absolute;inset:0;display:grid;grid-template-columns:28% 72%}
+  .side{padding:8.4cqw 2.6cqw 0 4.4cqw;display:flex;flex-direction:column;align-items:center;text-align:center}
+  .logo{width:7.8cqw;height:2.8cqw;margin:0 0 2.6cqw}
+  .side .award{font-family:var(--sans);font-weight:600;font-size:1.46cqw;letter-spacing:.17em;
+    line-height:1.75;text-transform:uppercase}
+  .side .award .slash{display:block;font-weight:300;opacity:.55;font-size:1.18cqw;letter-spacing:.22em}
+  .badge{margin:3.3cqw 0 3.1cqw;width:9.2cqw;height:9.2cqw;position:relative}
+  .badge .ring{position:absolute;inset:0;border:.16cqw solid var(--gold);border-radius:50%;opacity:.9}
+  .badge svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:4.3cqw;height:4.3cqw;color:var(--gold)}
+  .side .date{font-family:var(--sans);font-size:1.02cqw;font-weight:500;letter-spacing:.20em;opacity:.78}
+  .body{padding:11.6cqw 5.6cqw 0 5.4cqw;position:relative;display:flex;flex-direction:column}
+  .title{font-family:var(--serif);font-weight:600;font-size:4.0cqw;line-height:1.08;
+    letter-spacing:-.005em;margin:0}
+  .rule{height:0;border-top:.13cqw solid var(--gold);margin:2.3cqw 0 2.5cqw;width:34%;position:relative}
+  .rule svg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:1.15cqw;height:1.15cqw;background:var(--paper);padding:0 .4cqw;color:var(--gold)}
+  .row{display:grid;grid-template-columns:7.6cqw 1fr;gap:0 1.5cqw;margin-bottom:2.9cqw}
+  .lbl{font-family:var(--sans);font-size:.74cqw;font-weight:500;letter-spacing:.21em;
+    text-transform:uppercase;color:#8a8a8a;padding-top:.55cqw;line-height:1.5}
+  .names{font-family:var(--sans);font-size:2.46cqw;font-weight:500;line-height:1.42;
+    letter-spacing:-.002em;white-space:nowrap}
+  .affil{font-family:var(--sans);font-size:1.04cqw;font-weight:400;opacity:.70;
+    margin-top:.5cqw;letter-spacing:.02em;line-height:1.5}
+  .paper{font-family:var(--serif);font-size:1.40cqw;font-weight:600;line-height:1.50;letter-spacing:.002em}
+  .paper .dim{font-weight:400;opacity:.58}
+  .citation{font-family:var(--sans);font-size:1.00cqw;font-weight:300;line-height:1.62;opacity:.70}
+  .foot{margin-top:auto;margin-bottom:6.2cqw}
+  .footline{border:0;border-top:.07cqw solid var(--ink);opacity:.45;margin:0 0 1.15cqw}
+  .footrow{display:flex;align-items:flex-start;justify-content:space-between;gap:2cqw}
+  .footrow .fdate{font-family:var(--sans);font-size:.95cqw;font-weight:400;letter-spacing:.09em;
+    opacity:.78;padding-top:.2cqw}
+  .sign{display:flex;align-items:center;gap:1.5cqw}
+  .sign .who{font-family:var(--sans);font-size:.95cqw;font-weight:500;letter-spacing:.17em;
+    text-transform:uppercase;text-align:right;line-height:1.5}
+  .slot{border:.08cqw dashed rgba(27,42,74,.34);display:flex;align-items:center;justify-content:center;
+    cursor:pointer;background:transparent;position:relative;overflow:hidden}
+  .slot img{width:100%;height:100%;object-fit:contain;display:block}
+  .slot .plus{font-family:var(--sans);font-size:.62cqw;letter-spacing:.12em;color:rgba(27,42,74,.34)}
+  .slot.has{border-color:transparent} .slot.has .plus{display:none}
+  .seal{width:7.2cqw;height:7.2cqw;border-radius:50%}
+  .seal .star{color:var(--ink);position:absolute;right:-.2cqw;bottom:.3cqw;
+    width:1.5cqw;height:1.5cqw;opacity:.16;pointer-events:none}
+
+  /* 고칠 수 있는 칸을 늘 보이게 */
+  [contenteditable]{outline:0}
+  body.edit [contenteditable]{box-shadow:inset 0 -.12cqw 0 rgba(176,141,63,.42);border-radius:.25cqw}
+  body.edit [contenteditable]:hover{background:rgba(176,141,63,.10)}
+  body.edit [contenteditable]:focus{background:rgba(176,141,63,.17)}
+  body:not(.edit) .slot{pointer-events:none}
+
+  .empty{color:#8a8a93;text-align:center;padding:50px 20px;font-size:13px}
+
+  /* ===== 인쇄 : 한 장에 한 쪽 ===== */
+  @page{size:297mm 210mm;margin:0}
+  @media print{
+    html,body{background:#fff}
+    .panel,.holder .tools{display:none !important}
+    .sheets{padding:0}
+    .holder{max-width:none;margin:0}
+    .page{
+      width:297mm;height:210mm;aspect-ratio:auto;box-shadow:none;
+      break-after:page;page-break-after:always;break-inside:avoid;
+      -webkit-print-color-adjust:exact;print-color-adjust:exact;
+    }
+    .holder:last-child .page{break-after:auto;page-break-after:auto}
+    [contenteditable]{box-shadow:none !important;background:none !important}
+    .slot:not(.has){border-color:transparent}
+    .slot:not(.has) .plus{display:none}
+  }
+</style>
+</head>
+<body class="edit">
+
+<div class="panel">
+ <div class="wrap">
+  <h1>KSIM 상장 — 논문을 넣으면 장마다 한 장씩</h1>
+  <p class="lead">논문 정보를 아래 칸에 붙여넣고 상장 만들기를 누르면 아래로 한 장씩 쌓입니다. 다 쌓은 뒤 전체 인쇄를 누르면 장마다 한 쪽씩 나옵니다.</p>
+
+  <div class="cols">
+    <div class="col-l">
+      <label>논문 (아래 세 가지 중 아무 형식이나 됩니다)</label>
+      <textarea id="src" spellcheck="false" placeholder="O-11
+Effects of Core and Scapular Stabilization Corrective Exercises versus Stretching on Craniovertebral Angle, Pulmonary Function, and Respiratory Muscle Strength in University Students with Forward Head Posture: A Two-Week Randomized Pilot Study
+Nara Kim, Donghyun Kim, Heeeun Son, Chaeyeon Sung, Uijeong Lee, Hankyu Park
+Busan Health University, Republic of Korea"></textarea>
+      <div class="help">① 한 편을 네 줄로 — 발표번호 / 논문 제목 / 저자(쉼표) / 소속. 번호가 없으면 세 줄만 써도 됩니다.
+② 여러 편은 빈 줄 한 칸으로 나눕니다.
+③ 자료집 meta.json 을 통째로 붙여넣으면 구연·포스터 전편을 한 번에 읽습니다.</div>
+    </div>
+
+    <div class="col-r">
+      <label>모든 장에 똑같이 들어갈 것</label>
+      <input type="text" id="award" value="Best Award / Oral Presentation" placeholder="상 이름">
+      <input type="text" id="date" value="11. 21. 2026" placeholder="날짜">
+      <input type="text" id="who" value="President / Keoncheol, Lee" placeholder="수여자 (/ 로 줄을 나눕니다)">
+      <input type="text" id="title" value="Certificate of Appreciation" placeholder="상장 제목">
+      <input type="text" id="cite" value="This award is presented for garnering 1st Honor in Academic Excellence at the 2026 Korean Society of Integrative Medicine International Academic Conference." placeholder="수여 사유">
+    </div>
+  </div>
+
+  <div class="btns">
+    <button class="go" id="make">상장 만들기</button>
+    <button id="add">이어서 더 넣기</button>
+    <button id="print">전체 인쇄 / PDF</button>
+    <button id="theme">B판(흑백+금)</button>
+    <button id="lock">잠그기</button>
+    <button class="warn" id="clear">모두 비우기</button>
+    <span class="count" id="count">0 장</span>
+  </div>
+  <div class="msg" id="msg"></div>
+ </div>
+</div>
+
+<div class="sheets" id="sheets">
+  <div class="empty" id="empty">아직 만든 상장이 없습니다. 위에 논문을 넣고 상장 만들기를 누르십시오.</div>
+</div>
+
+<input type="file" id="pick" accept="image/*" hidden>
+
+<script>
+var STAR='<path d="M12 1.6l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 16.8 5.9 20.2l1.4-6.8L2.2 8.7l6.9-.8z" fill="currentColor"/>';
+var $=function(id){return document.getElementById(id)};
+var shared={logo:null, seal:null};   // 한 번 올린 그림은 모든 장에 쓴다
+
+function esc(t){ return String(t==null?'':t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+/* ---------- 들어온 글을 논문 목록으로 바꾼다 ---------- */
+function parse(raw){
+  var t=(raw||'').trim();
+  if(!t) return [];
+  if(t.charAt(0)==='{' || t.charAt(0)==='['){
+    try{ return fromJson(JSON.parse(t)); }catch(e){ /* JSON 이 아니면 아래 줄 방식으로 */ }
+  }
+  var out=[];
+  t.split(/\n\s*\n/).forEach(function(block){
+    var ls=block.split('\n').map(function(x){return x.trim()}).filter(Boolean);
+    if(!ls.length) return;
+    var no='';
+    if(/^[OPop][\s-]?\d{1,3}$/.test(ls[0]) || /^[A-Z]{1,3}-\d{1,3}$/.test(ls[0])){ no=ls.shift(); }
+    if(!ls.length) return;
+    out.push({ no:no, title:ls[0]||'', authors:ls[1]||'', affil:ls[2]||'' });
+  });
+  return out;
+}
+function fromJson(j){
+  var out=[], groups=[];
+  if(j.groups) groups=j.groups;
+  else if(Array.isArray(j)) groups=[{abstracts:j}];
+  else if(j.abstracts) groups=[j];
+  groups.forEach(function(g){
+    (g.abstracts||[]).forEach(function(a){
+      var names=(a.authors||[]).map(function(x){ return typeof x==='string'?x:(x.name||''); }).filter(Boolean);
+      var affs=(a.affiliations||[]).map(function(s){ return String(s).replace(/^\s*\d+\)\s*/,''); });
+      out.push({ no:a.no||'', title:a.title||'', authors:names.join(', '), affil:affs.join('  ·  ') });
+    });
+  });
+  return out;
+}
+
+/* 이름을 줄마다 셋씩 끊는다 */
+function nameLines(s){
+  var parts=String(s||'').split(',').map(function(x){return x.trim()}).filter(Boolean);
+  if(parts.length<=3) return [parts.join(', ')];
+  var lines=[], per=Math.ceil(parts.length/Math.ceil(parts.length/3));
+  for(var i=0;i<parts.length;i+=3) lines.push(parts.slice(i,i+3).join(', '));
+  return lines;
+}
+/* 논문 제목을 의미 단위로 끊고, 콜론 뒤는 연하게 */
+function paperHtml(title){
+  var t=String(title||'').trim();
+  var head=t, tail='';
+  var c=t.lastIndexOf(': ');
+  if(c>20){ head=t.slice(0,c+1); tail=t.slice(c+2); }
+  head=esc(head).replace(/ (versus|vs\.?) /gi,'<br>$1 ');
+  return head + (tail? ' <span class="dim">'+esc(tail)+'</span>' : '');
+}
+
+/* ---------- 상장 한 장을 그린다 ---------- */
+function sheet(item, shared_){
+  var awardRaw=$('award').value.trim();
+  // 번호가 P 로 시작하면 구연을 포스터로 바꾼다. 반대도 같다
+  if(/^P/i.test(item.no||'') && /oral/i.test(awardRaw)) awardRaw=awardRaw.replace(/oral/ig,'Poster');
+  else if(/^O/i.test(item.no||'') && /poster/i.test(awardRaw)) awardRaw=awardRaw.replace(/poster/ig,'Oral');
+  var aw=awardRaw.split('/').map(function(x){return x.trim()}).filter(Boolean);
+  var awardHtml = aw.length>1 ? esc(aw[0])+'<span class="slash">/</span>'+esc(aw.slice(1).join(' '))
+                              : esc(awardRaw);
+  var whoHtml=$('who').value.split('/').map(function(x){return esc(x.trim())}).filter(Boolean).join('<br>');
+  var date=esc($('date').value.trim());
+  var cornerL = (item.no? 'KSIM 2026 &middot; '+esc(item.no) : 'KSIM 2026');
+
+  var h=document.createElement('div');
+  h.className='holder';
+  h.innerHTML =
+  '<div class="tools"><button data-act="up">위로</button><button data-act="down">아래로</button><button data-act="del">이 장 지우기</button></div>'+
+  '<div class="page">'+
+    '<div class="wm">KSIM</div>'+
+    '<div class="corner l" contenteditable="true">'+cornerL+'</div>'+
+    '<div class="corner r" contenteditable="true">International Academic Conference</div>'+
+    '<div class="grid">'+
+      '<div class="side">'+
+        '<div class="slot logo" data-slot="logo"><span class="plus">LOGO</span></div>'+
+        '<div class="award" contenteditable="true">'+awardHtml+'</div>'+
+        '<div class="badge"><div class="ring"></div><svg viewBox="0 0 24 24">'+STAR+'</svg></div>'+
+        '<div class="date" contenteditable="true">'+date+'</div>'+
+        '<div style="flex:1"></div>'+
+      '</div>'+
+      '<div class="body">'+
+        '<h1 class="title" contenteditable="true">'+esc($('title').value)+'</h1>'+
+        '<div class="rule"><svg viewBox="0 0 24 24">'+STAR+'</svg></div>'+
+        '<div class="row"><div class="lbl">Presented to</div><div>'+
+          '<div class="names" contenteditable="true">'+nameLines(item.authors).map(esc).join('<br>')+'</div>'+
+          '<div class="affil" contenteditable="true">'+esc(item.affil)+'</div>'+
+        '</div></div>'+
+        '<div class="row"><div class="lbl">For the paper</div>'+
+          '<div class="paper" contenteditable="true">'+paperHtml(item.title)+'</div></div>'+
+        '<div class="row"><div class="lbl">Citation</div>'+
+          '<div class="citation" contenteditable="true">'+esc($('cite').value)+'</div></div>'+
+        '<div class="foot"><hr class="footline"><div class="footrow">'+
+          '<div class="fdate" contenteditable="true">'+date+'</div>'+
+          '<div class="sign"><div class="who" contenteditable="true">'+whoHtml+'</div>'+
+            '<div class="slot seal" data-slot="seal"><span class="plus">SEAL</span>'+
+            '<svg class="star" viewBox="0 0 24 24">'+STAR+'</svg></div>'+
+          '</div>'+
+        '</div></div>'+
+      '</div>'+
+    '</div>'+
+  '</div>';
+  // 이미 올려둔 로고·직인을 새 장에도 넣는다
+  ['logo','seal'].forEach(function(k){
+    if(!shared[k]) return;
+    var el=h.querySelector('.slot[data-slot="'+k+'"]');
+    var img=document.createElement('img'); img.src=shared[k];
+    el.insertBefore(img, el.firstChild); el.classList.add('has');
+  });
+  return h;
+}
+
+/* 넘치는 글자를 그 장 안에 들어오게 줄인다 */
+function fit(holder){
+  var page=holder.querySelector('.page');
+  var W=page.getBoundingClientRect().width||1;
+  function shrink(sel, startCqw, minCqw){
+    var el=page.querySelector(sel); if(!el) return;
+    var size=startCqw;
+    el.style.fontSize=size+'cqw';
+    var guard=0;
+    while(el.scrollWidth > el.clientWidth+1 && size>minCqw && guard++<40){
+      size=Math.round((size-0.06)*100)/100; el.style.fontSize=size+'cqw';
+    }
+  }
+  shrink('.names', 2.46, 1.30);          // 이름은 nowrap 이라 폭이 넘치면 줄인다
+  // 본문 전체가 종이 밖으로 밀리면 논문 제목·소속을 줄인다
+  var bodyEl=page.querySelector('.body'), guard=0;
+  var paper=page.querySelector('.paper'), ps=1.40;
+  while(bodyEl.scrollHeight > page.clientHeight && ps>0.85 && guard++<40){
+    ps=Math.round((ps-0.04)*100)/100; paper.style.fontSize=ps+'cqw';
+  }
+}
+
+/* ---------- 버튼 ---------- */
+function refresh(){
+  var n=document.querySelectorAll('.holder').length;
+  $('count').textContent=n+' 장';
+  $('empty').style.display = n? 'none':'block';
+}
+function build(append){
+  var list=parse($('src').value);
+  if(!list.length){ $('msg').textContent='읽을 논문이 없습니다. 형식을 확인해 주십시오.'; return; }
+  if(!append) document.querySelectorAll('.holder').forEach(function(h){h.remove()});
+  list.forEach(function(it){
+    var h=sheet(it, shared);
+    $('sheets').appendChild(h);
+    fit(h);
+  });
+  refresh();
+  var p=list.filter(function(x){return /^P/i.test(x.no||'')}).length;
+  $('msg').textContent = list.length+'편을 읽어 상장 '+list.length+'장을 만들었습니다.'+
+    (p? ' 그중 '+p+'장은 번호가 P 로 시작해 Poster 로 바꿨습니다.':'')+
+    (append?'':' 이어서 더 넣으시려면 이어서 더 넣기를 쓰십시오.');
+}
+$('make').addEventListener('click', function(){ build(false); });
+$('add').addEventListener('click', function(){ build(true); });
+
+$('clear').addEventListener('click', function(){
+  if(!confirm('만든 상장을 모두 지웁니다.')) return;
+  document.querySelectorAll('.holder').forEach(function(h){h.remove()});
+  refresh(); $('msg').textContent='';
+});
+
+$('print').addEventListener('click', function(){
+  if(!document.querySelectorAll('.holder').length){ $('msg').textContent='인쇄할 상장이 없습니다.'; return; }
+  document.querySelectorAll('[contenteditable]').forEach(function(e){e.blur()});
+  setTimeout(function(){ window.print(); }, 80);
+});
+
+$('theme').addEventListener('click', function(){
+  var b=document.body.classList.toggle('theme-b');
+  this.textContent = b? 'A판(아이보리)':'B판(흑백+금)';
+});
+
+$('lock').addEventListener('click', function(){
+  var on=document.body.classList.toggle('edit');
+  document.querySelectorAll('[contenteditable]').forEach(function(e){
+    e.setAttribute('contenteditable', on?'true':'false');
+  });
+  this.textContent = on? '잠그기':'잠금 풀기';
+});
+
+/* 장 순서 바꾸기·지우기 */
+$('sheets').addEventListener('click', function(ev){
+  var b=ev.target.closest && ev.target.closest('.tools button'); if(!b) return;
+  var h=b.closest('.holder'), act=b.getAttribute('data-act');
+  if(act==='del'){ h.remove(); refresh(); return; }
+  if(act==='up' && h.previousElementSibling && h.previousElementSibling.classList.contains('holder'))
+    h.parentNode.insertBefore(h, h.previousElementSibling);
+  if(act==='down' && h.nextElementSibling && h.nextElementSibling.classList.contains('holder'))
+    h.parentNode.insertBefore(h.nextElementSibling, h);
+});
+
+/* 로고·직인 - 한 번 올리면 모든 장에 들어간다 */
+var pick=$('pick'), slotKind=null;
+document.addEventListener('click', function(ev){
+  var el=ev.target.closest && ev.target.closest('.slot'); if(!el) return;
+  slotKind=el.getAttribute('data-slot'); pick.value=''; pick.click();
+});
+pick.addEventListener('change', function(){
+  var f=pick.files&&pick.files[0]; if(!f||!slotKind) return;
+  var r=new FileReader();
+  r.onload=function(){
+    shared[slotKind]=r.result;
+    document.querySelectorAll('.slot[data-slot="'+slotKind+'"]').forEach(function(el){
+      var old=el.querySelector('img'); if(old) old.remove();
+      var img=document.createElement('img'); img.src=r.result;
+      el.insertBefore(img, el.firstChild); el.classList.add('has');
+    });
+  };
+  r.readAsDataURL(f);
+});
+
+/* 창 크기가 바뀌면 글자 맞춤을 다시 잡는다 */
+var rt; window.addEventListener('resize', function(){
+  clearTimeout(rt); rt=setTimeout(function(){ document.querySelectorAll('.holder').forEach(fit); }, 200);
+});
+refresh();
+</script>
+</body>
+</html>
