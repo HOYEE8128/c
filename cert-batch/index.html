@@ -60,6 +60,11 @@
   /* ===== 종이 ===== */
   .sheets{padding:16px 10px 70px}
   .holder{position:relative;max-width:297mm;margin:0 auto 18px}
+  .holder .flag{
+    position:absolute;left:0;top:-13px;z-index:5;
+    font-size:11.5px;color:#e8c98a;background:#3a2f16;border:1px solid #6a5420;
+    border-radius:6px;padding:2px 9px;
+  }
   .holder .tools{
     position:absolute;right:0;top:-13px;display:flex;gap:6px;z-index:5;
   }
@@ -132,7 +137,7 @@
   @page{size:297mm 210mm;margin:0}
   @media print{
     html,body{background:#fff}
-    .panel,.holder .tools{display:none !important}
+    .panel,.holder .tools,.holder .flag{display:none !important}
     .sheets{padding:0}
     .holder{max-width:none;margin:0}
     .page{
@@ -251,6 +256,7 @@ function fromJson(j){
       var names=(a.authors||[]).map(function(x){ return typeof x==='string'?x:(x.name||''); }).filter(Boolean);
       var affs=(a.affiliations||[]).map(function(s){ return String(s).replace(/^\s*\d+\)\s*/,''); });
       var it={ no:a.no||'', title:a.title||'', authors:names.join(', '), affil:affs.join('  ·  ') };
+      it.suspect=hasLoneName(it.authors);
       if(!it.title && !it.authors){ SKIPPED.push(it.no||'번호없음'); return; }   // 초록이 아직 안 들어온 빈 자리
       out.push(it);
     });
@@ -323,12 +329,23 @@ function fromAbstract(text, fileName){
   for(var i=0;i<raw.length;i++){ if(/^=+\s*본문\s*=+/.test(raw[i].trim())){ start=i+1; break; } }
   // 섹션 제목이 나오기 전까지가 머리 블록이다
   // 섹션 제목 표기가 파일마다 다르다 — [Background and Purpose] / **Background and Purpose:** / Methods:
-  var SECT=/^\[?\s*(background|subjects?|methods?|results?|conclusions?|purpose|introduction|discussion|key\s?words|references?|acknowledg)/i;
+  // 🔴 낱말만 보면 "Introduction of a New Program" 같은 논문 제목까지 본문으로 몰아낸다.
+  //    그래서 대괄호로 감쌌거나, 콜론으로 끊겼거나, 그 낱말만 짧게 서 있을 때만 섹션으로 본다.
+  var SECTWORD=/^(background(\s+and\s+purpose)?|subjects?|methods?|materials?(\s+and\s+methods?)?|results?|conclusions?|purpose|introduction|discussion|key\s?words|references?|acknowledgements?)$/i;
+  function isSection(line){
+    var t=stripTag(line).replace(/\*/g,'').trim();
+    if(!t) return false;
+    var br=t.match(/^\[([^\]]{3,40})\]/);                    // [Background and Purpose]
+    if(br && SECTWORD.test(br[1].trim())) return true;
+    var co=t.match(/^([^:：]{3,40})\s*[:：]/);                // Background and Purpose:
+    if(co && SECTWORD.test(co[1].trim())) return true;
+    if(t.length<=30 && SECTWORD.test(t.replace(/[.\s]+$/,''))) return true;   // 낱말만 짧게
+    return false;
+  }
   var head=[];
   for(var k=start;k<raw.length;k++){
     var L=raw[k];
-    var probe=stripTag(L).replace(/\*/g,'').trim();   // 별표와 조판 태그를 떼고 본다
-    if(SECT.test(probe)) break;
+    if(isSection(L)) break;
     if(/^=+/.test(L.trim())) break;
     head.push(L);
     if(head.length>24) break;                          // 머리 블록이 이보다 길 수는 없다
@@ -361,41 +378,63 @@ function fromAbstract(text, fileName){
   var no='';
   var base=String(fileName||'').split(/[\\/]/).pop();
   var fm=base.match(/^(\d{1,3})[_\-\s.]/);
+  // 구연과 포스터는 파일 이름만으로 안 갈린다(양쪽 다 01_, 02_ 로 시작). 화면에서 고른 값을 먼저 쓴다
   var pre=(typeof FORCE_PREFIX!=='undefined' && FORCE_PREFIX) ? FORCE_PREFIX
           : (/포스터|poster/i.test(String(fileName))?'P':'O');
   if(fm) no=pre+'-'+('0'+parseInt(fm[1],10)).slice(-2);
-  return { no:no, title:title, authors:authors, affil:affs.slice(0,6).join('  ·  ') };
+  return { no:no, title:title, authors:authors, affil:affs.slice(0,6).join('  ·  '),
+           suspect: hasLoneName(authors) };
 }
-/* csv / tsv — 머리줄에 제목·저자가 있으면 그 칸을 쓴다 */
-function fromCsv(text){
-  var sep = text.indexOf('\t')>=0 && text.indexOf('\t')<text.indexOf('\n') ? '\t' : ',';
-  var rows=String(text).replace(/\r/g,'').split('\n').filter(function(x){return x.trim()});
-  if(rows.length<2) return [];
-  function cells(line){
-    var out=[],cur='',q=false;
-    for(var i=0;i<line.length;i++){
-      var c=line[i];
-      if(c==='"'){ if(q&&line[i+1]==='"'){cur+='"';i++;} else q=!q; }
-      else if(c===sep && !q){ out.push(cur); cur=''; }
-      else cur+=c;
+/* 성이나 이름 한 쪽만 떨어져 나온 조각이 있으면 수상하다고 본다 */
+function hasLoneName(a){
+  var parts=String(a||'').split(',').map(function(x){return x.trim()}).filter(Boolean);
+  if(parts.length<2) return false;
+  return parts.some(function(x){ return x.length>0 && x.indexOf(' ')<0 && x.indexOf('-')<0; });
+}
+/* csv / tsv — 셀 안의 줄바꿈까지 따옴표 규칙대로 읽는다 */
+function csvRows(text, sep){
+  var rows=[], cur=[], cell='', q=false;
+  var s=String(text).replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+  for(var i=0;i<s.length;i++){
+    var c=s[i];
+    if(q){
+      if(c==='"'){ if(s[i+1]==='"'){ cell+='"'; i++; } else q=false; }
+      else cell+=c;
+      continue;
     }
-    out.push(cur); return out.map(function(x){return x.trim()});
+    if(c==='"'){ q=true; continue; }
+    if(c===sep){ cur.push(cell); cell=''; continue; }
+    if(c==='\n'){ cur.push(cell); rows.push(cur); cur=[]; cell=''; continue; }
+    cell+=c;
   }
-  var head=cells(rows[0]).map(function(x){return x.toLowerCase()});
+  if(cell!=='' || cur.length){ cur.push(cell); rows.push(cur); }
+  return rows.filter(function(r){ return r.some(function(x){ return String(x).trim(); }); })
+             .map(function(r){ return r.map(function(x){ return String(x).trim(); }); });
+}
+function fromCsv(text){
+  var firstLine=String(text).split('\n')[0]||'';
+  var sep = firstLine.indexOf('\t')>=0 ? '\t' : ',';
+  var rows=csvRows(text, sep);
+  if(rows.length<2) return [];
+  var head=rows[0].map(function(x){return x.toLowerCase()});
   function col(){ for(var i=0;i<arguments.length;i++){ var k=head.indexOf(arguments[i]); if(k>=0) return k; } return -1; }
   var cNo=col('no','번호','발표번호'), cT=col('title','제목','논문제목'),
-      cA=col('authors','저자','수상자'), cF=col('affil','affiliation','소속');
+      cA=col('authors','author','저자','수상자'), cF=col('affil','affiliation','소속');
   if(cT<0 && cA<0) return [];
   var out=[];
   for(var r=1;r<rows.length;r++){
-    var c=cells(rows[r]);
-    var it={ no:cNo>=0?c[cNo]||'':'', title:cT>=0?c[cT]||'':'', authors:cA>=0?c[cA]||'':'', affil:cF>=0?c[cF]||'':'' };
+    var c=rows[r];
+    var it={ no:cNo>=0?(c[cNo]||''):'', title:cT>=0?(c[cT]||''):'',
+             authors:cA>=0?(c[cA]||''):'', affil:cF>=0?(c[cF]||''):'' };
+    it.title=it.title.replace(/\s*\n\s*/g,' ').trim();      // 셀 안 줄바꿈은 한 칸으로
+    it.authors=it.authors.replace(/\s*\n\s*/g,' ').trim();
+    it.affil=it.affil.replace(/\s*\n\s*/g,'  ·  ').trim();
+    it.suspect=hasLoneName(it.authors);
     if(it.title||it.authors) out.push(it);
   }
   return out;
 }
 
-var FORCE_PREFIX='';
 function readFiles(fileList){
   var r=document.querySelector('input[name="pre"]:checked');
   FORCE_PREFIX = (r && r.value!=='auto') ? r.value : '';
@@ -432,7 +471,9 @@ function readFiles(fileList){
     items.forEach(function(it){ var h=sheet(it, shared); $('sheets').appendChild(h); fit(h); });
     refresh();
     var p=items.filter(function(x){return /^P/i.test(x.no||'')}).length;
+    var sus=items.filter(function(x){return x.suspect}).map(function(x){return x.no||'번호없음'});
     $('msg').textContent = arr.length+'개 파일에서 '+items.length+'편을 읽어 상장을 만들었습니다.'+
+      (sus.length? ' 이름이 수상한 장이 '+sus.length+'개 있습니다 — '+sus.join(', ')+'. 그 장에 딱지를 붙였으니 눌러 고쳐 주십시오.':'')+
       (p? ' 그중 '+p+'장은 Poster 로 뒀습니다.':'')+
       (bad.length? ' 못 읽은 파일 '+bad.length+'개: '+bad.slice(0,3).join(', ')+(bad.length>3?' 외':''):'');
   });
@@ -453,8 +494,9 @@ function sheet(item, shared_){
   var cornerL = (item.no? 'KSIM 2026 &middot; '+esc(item.no) : 'KSIM 2026');
 
   var h=document.createElement('div');
-  h.className='holder';
+  h.className='holder' + (item.suspect?' suspect':'');
   h.innerHTML =
+  (item.suspect? '<div class="flag">이름을 확인해 주십시오</div>':'') +
   '<div class="tools"><button data-act="up">위로</button><button data-act="down">아래로</button><button data-act="del">이 장 지우기</button></div>'+
   '<div class="page">'+
     '<div class="wm">KSIM</div>'+
@@ -558,10 +600,12 @@ function build(append){
     fit(h);
   });
   refresh();
+  var sus2=list.filter(function(x){return x.suspect}).map(function(x){return x.no||'번호없음'});
   var p=list.filter(function(x){return /^P/i.test(x.no||'')}).length;
   $('msg').textContent = list.length+'편을 읽어 상장 '+list.length+'장을 만들었습니다.'+
     (p? ' 그중 '+p+'장은 번호가 P 로 시작해 Poster 로 바꿨습니다.':'')+
     (SKIPPED.length? ' ' + SKIPPED.join(', ') + ' 는 제목도 저자도 없어 건너뛰었습니다.':'')+
+    (sus2.length? ' 이름이 수상한 장 — '+sus2.join(', ')+'. 딱지를 붙였습니다.':'')+
     (append?'':' 이어서 더 넣으시려면 이어서 더 넣기를 쓰십시오.');
 }
 $('make').addEventListener('click', function(){ build(false); });
