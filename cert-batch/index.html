@@ -163,7 +163,7 @@
     <div class="col-l">
       <div class="drop" id="drop">
         <b>여기에 파일을 떨구거나 눌러서 고르십시오</b>
-        초록 원문 txt 여러 개 · 자료집 meta.json · csv — 올리면 바로 상장이 만들어집니다
+        워드(.docx) 여러 개 · 초록 원문 txt · 자료집 meta.json · csv — 올리면 바로 상장이 만들어집니다
       </div>
       <div class="prefix">올리는 파일의 발표번호를
         <label><input type="radio" name="pre" value="auto" checked> 파일 이름대로</label>
@@ -177,7 +177,8 @@ Nara Kim, Donghyun Kim, Heeeun Son, Chaeyeon Sung, Uijeong Lee, Hankyu Park
 Busan Health University, Republic of Korea"></textarea>
       <div class="help">① 한 편을 네 줄로 — 발표번호 / 논문 제목 / 저자(쉼표) / 소속. 번호가 없으면 세 줄만 써도 됩니다.
 ② 여러 편은 빈 줄 한 칸으로 나눕니다.
-③ 자료집 meta.json 을 통째로 붙여넣으면 구연·포스터 전편을 한 번에 읽습니다.</div>
+③ 자료집 meta.json 을 통째로 붙여넣으면 구연·포스터 전편을 한 번에 읽습니다.
+④ 파일은 .docx · .txt · .json · .csv 를 읽습니다. 옛 .doc 와 한글(.hwp)은 못 읽으니 워드에서 .docx 로 저장해 주십시오.</div>
     </div>
 
     <div class="col-r">
@@ -209,7 +210,7 @@ Busan Health University, Republic of Korea"></textarea>
 </div>
 
 <input type="file" id="pick" accept="image/*" hidden>
-<input type="file" id="files" multiple accept=".txt,.json,.csv,.tsv" hidden>
+<input type="file" id="files" multiple accept=".docx,.txt,.json,.csv,.tsv" hidden>
 
 <script>
 var STAR='<path d="M12 1.6l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 16.8 5.9 20.2l1.4-6.8L2.2 8.7l6.9-.8z" fill="currentColor"/>';
@@ -244,6 +245,7 @@ function parse(raw){
     out.push(it);
   });
   if(!out.length) throw new Error('읽을 논문이 없습니다. 한 편을 네 줄로, 여러 편은 빈 줄로 나눠 주십시오.');
+  fromManyAbstracts.skipped=skip;
   return out;
 }
 function fromJson(j){
@@ -282,6 +284,72 @@ function paperHtml(title){
   return head + (tail? ' <span class="dim">'+esc(tail)+'</span>' : '');
 }
 
+/* ---------- 워드(.docx) 읽기 ----------
+   .docx 는 zip 이고 알맹이는 word/document.xml 이다.
+   브라우저의 DecompressionStream('deflate-raw') 로 바깥 도움 없이 푼다(크롬 103+). */
+function zipFind(buf, wantName){
+  var dv=new DataView(buf), n=buf.byteLength;
+  // 끝에서부터 중앙 디렉터리 끝 표지(PK\x05\x06)를 찾는다
+  var eocd=-1;
+  for(var i=n-22;i>=0 && i>n-70000;i--){ if(dv.getUint32(i,true)===0x06054b50){ eocd=i; break; } }
+  if(eocd<0) return null;
+  var count=dv.getUint16(eocd+10,true), off=dv.getUint32(eocd+16,true);
+  for(var c=0;c<count;c++){
+    if(dv.getUint32(off,true)!==0x02014b50) return null;
+    var method=dv.getUint16(off+10,true);
+    var compSize=dv.getUint32(off+20,true);
+    var nameLen=dv.getUint16(off+28,true);
+    var extraLen=dv.getUint16(off+30,true);
+    var cmtLen=dv.getUint16(off+32,true);
+    var localOff=dv.getUint32(off+42,true);
+    var name=new TextDecoder().decode(new Uint8Array(buf, off+46, nameLen));
+    if(name===wantName){
+      var lnLen=dv.getUint16(localOff+26,true), leLen=dv.getUint16(localOff+28,true);
+      var dataAt=localOff+30+lnLen+leLen;
+      return { method:method, bytes:new Uint8Array(buf, dataAt, compSize) };
+    }
+    off += 46+nameLen+extraLen+cmtLen;
+  }
+  return null;
+}
+async function docxText(buf){
+  var e=zipFind(buf,'word/document.xml');
+  if(!e) throw new Error('워드 파일 안에서 본문을 못 찾았습니다.');
+  var xml;
+  if(e.method===0){ xml=new TextDecoder().decode(e.bytes); }
+  else if(e.method===8){
+    if(typeof DecompressionStream==='undefined') throw new Error('이 브라우저는 워드 풀기를 지원하지 않습니다. 크롬을 쓰십시오.');
+    var ds=new DecompressionStream('deflate-raw');
+    var out=await new Response(new Blob([e.bytes]).stream().pipeThrough(ds)).arrayBuffer();
+    xml=new TextDecoder().decode(new Uint8Array(out));
+  } else throw new Error('워드 파일 압축 방식을 모르겠습니다.');
+
+  // 단락마다 한 줄. 굵게는 **로, 윗첨자는 ^로 바꿔 둬야 제목·저자 판정이 선다
+  var lines=[];
+  var paras=xml.split(/<w:p[ >]/).slice(1);
+  paras.forEach(function(p){
+    var runs=p.split(/<w:r[ >]/).slice(1);
+    var line='';
+    runs.forEach(function(r){
+      var props=(r.split('<w:t')[0]||'');
+      var bold=/<w:b\b(?![^>]*w:val="(0|false)")/.test(props);
+      var sup=/w:val="superscript"/.test(props);
+      var txt='';
+      var m, re=/<w:t[^>]*>([\s\S]*?)<\/w:t>/g;
+      while((m=re.exec(r))) txt+=m[1];
+      if(/<w:tab\b/.test(r)) txt=' '+txt;
+      if(!txt) return;
+      txt=txt.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"')
+             .replace(/&apos;/g,"'").replace(/&amp;/g,'&');
+      if(sup) txt='^'+txt;
+      line += bold ? ('**'+txt+'**') : txt;
+    });
+    line=line.replace(/\*\*\s*\*\*/g,'').replace(/\s+$/,'');
+    lines.push(line);
+  });
+  return lines.join('\n');
+}
+
 /* ---------- 올라온 파일을 논문으로 바꾼다 ---------- */
 /* 초록 원문 txt 한 장 — 실제 파일 형식이 제각각이라 느슨하게 읽는다 */
 // 학위와 직함 어휘. 조각이 이 말들로만 이뤄졌으면 사람 이름이 아니다
@@ -296,6 +364,8 @@ function isDegree(x){
   var k=String(x).replace(/[^A-Za-z]/g,'').toUpperCase();   // 알파벳만 남긴 통짜
   if(!k) return true;                                        // 기호·숫자만 남은 조각
   if(DEGREES.indexOf(k)>=0) return true;
+  // 점·공백으로 끊어 쓴 학위 사슬(PhD. P.T)을 통짜로 잡는다. 긴 토막 먼저
+  if(k.length<=10 && /^(PHD|DPT|MPH|MSC|BSC|MSPT|RPT|KPT|ATC|CPO|SCD|EDD|OTR|SLP|MPT|PT|OT|MD|MS|BS|MA|BA|RN|DC|NP)+$/.test(k)) return true;
   // 붙여 쓴 학위(PhD.P.T, Ph.D(c))만 잡는다. 공백 있는 조각은 사람 이름일 수 있어 건드리지 않는다
   if(!/\s/.test(String(x).trim()) && k.length<=6 &&
      /^(PHD|MS|BS|MA|BA|MD|PT|OT|DPT|MPH|MSC|BSC)[A-Z]{0,3}$/.test(k)) return true;
@@ -411,6 +481,49 @@ function csvRows(text, sep){
   return rows.filter(function(r){ return r.some(function(x){ return String(x).trim(); }); })
              .map(function(r){ return r.map(function(x){ return String(x).trim(); }); });
 }
+/* 한 파일에 여러 편이 들어 있을 때(자료집 합본 워드 등) 번호를 기준으로 쪼갠다 */
+function splitByNo(text){
+  var lines=String(text).replace(/\r/g,'').split('\n');
+  var marks=[];
+  lines.forEach(function(L,i){
+    var t=L.replace(/\*/g,'').trim();
+    if(/^[OP]\s*-\s*\d{1,2}$/i.test(t)) marks.push({i:i, no:t.replace(/\s/g,'').toUpperCase()});
+  });
+  if(marks.length<2) return null;          // 한 편짜리 파일은 쪼개지 않는다
+  // 같은 번호가 목록표와 본문 양쪽에 나온다. 뒤엣것(본문)을 쓴다
+  var last={};
+  marks.forEach(function(m,k){ last[m.no]=k; });
+  var out=[];
+  Object.keys(last).forEach(function(no){
+    var k=last[no];
+    var from=marks[k].i+1;
+    var to=(k+1<marks.length)? marks[k+1].i : lines.length;
+    out.push({ no:no, body:lines.slice(from, Math.min(to, from+60)).join('\n') });
+  });
+  out.sort(function(a,b){
+    var pa=a.no[0]===b.no[0] ? 0 : (a.no[0]==='O'?-1:1);
+    return pa || (parseInt(a.no.slice(2),10)-parseInt(b.no.slice(2),10));
+  });
+  return out;
+}
+/* 워드/텍스트 한 덩이에서 논문 여러 편을 뽑는다 */
+function fromManyAbstracts(text, fileName){
+  var parts=splitByNo(text);
+  if(!parts) {
+    var one=fromAbstract(text, fileName);
+    return one? [one] : [];
+  }
+  var out=[], skip=[];
+  parts.forEach(function(p){
+    var r=fromAbstract(p.body, fileName);
+    if(!r) return;
+    r.no=p.no;                              // 번호는 쪼갤 때 본 것을 쓴다
+    var tt=String(r.title||'').trim(), aa=String(r.authors||'').trim();
+    if(!aa || /^(s*tos*bes*addeds*)$/i.test(tt) || !tt){ skip.push(p.no); return; }  // 초록이 아직 안 온 빈 자리
+    out.push(r);
+  });
+  return out;
+}
 function fromCsv(text){
   var firstLine=String(text).split('\n')[0]||'';
   var sep = firstLine.indexOf('\t')>=0 ? '\t' : ',';
@@ -442,11 +555,20 @@ function readFiles(fileList){
   if(!arr.length) return;
   arr.sort(function(a,b){ return (a.webkitRelativePath||a.name).localeCompare(b.webkitRelativePath||b.name,'en',{numeric:true}); });
   var jobs=arr.map(function(f){
+    var nm=(f.webkitRelativePath||f.name);
     return new Promise(function(res){
       var r=new FileReader();
-      r.onload=function(){ res({name:f.webkitRelativePath||f.name, text:String(r.result)}); };
       r.onerror=function(){ res(null); };
-      r.readAsText(f,'utf-8');
+      if(/\.docx$/i.test(nm)){                      // 워드는 압축이라 바이트로 읽어야 한다
+        r.onload=function(){
+          docxText(r.result).then(function(t){ res({name:nm, text:t}); })
+                            .catch(function(e){ res({name:nm, text:'', err:e.message}); });
+        };
+        r.readAsArrayBuffer(f);
+      } else {
+        r.onload=function(){ res({name:nm, text:String(r.result)}); };
+        r.readAsText(f,'utf-8');
+      }
     });
   });
   $('msg').textContent = arr.length+'개 파일을 읽는 중입니다.';
@@ -454,11 +576,14 @@ function readFiles(fileList){
     var items=[], bad=[];
     got.filter(Boolean).forEach(function(g){
       var n=g.name.toLowerCase();
+      if(g.err){ bad.push(g.name+' ('+g.err+')'); return; }
       try{
         if(/\.json$/.test(n)){ var j=JSON.parse(g.text); fromJson(j).forEach(function(x){items.push(x)}); }
         else if(/\.(csv|tsv)$/.test(n)){ fromCsv(g.text).forEach(function(x){items.push(x)}); }
-        else { var one=fromAbstract(g.text, g.name); if(one) items.push(one); else bad.push(g.name); }
-      }catch(e){ bad.push(g.name); }
+        else if(/\.(doc|hwp|hwpx|pdf)$/.test(n)){ bad.push(g.name+' (이 형식은 못 읽습니다. 워드는 .docx 로 저장해 주십시오)'); }
+        else { var many=fromManyAbstracts(g.text, g.name); if(many.length) many.forEach(function(x){items.push(x)}); else bad.push(g.name);
+              (fromManyAbstracts.skipped||[]).forEach(function(no){ bad.push(no+' 번은 초록이 비어 건너뛰었습니다'); }); }
+      }catch(e){ bad.push(g.name+' ('+e.message+')'); }
     });
     if(!items.length){
       $('msg').textContent='만들지 않았습니다 — 읽을 논문을 못 찾았습니다. '+(bad.length?('('+bad.slice(0,3).join(', ')+')'):'');
